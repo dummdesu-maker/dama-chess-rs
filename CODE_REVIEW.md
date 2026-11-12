@@ -1,0 +1,480 @@
+# Dama-Chess Rust — Code Review Findings
+
+**Scope:** `C:\Users\USER\Downloads\dama-chess-rs` (workspace: `dama-core`, `dama-ui`)  
+**Commit reviewed:** `f1ac205` (“Highlight every capture, including dama jumps and en passant”)  
+**Review date:** 2026-11-12  
+**Status:** No source changes made. This document is a fix backlog.
+
+---
+
+## Executive summary
+
+- The workspace builds cleanly and all **25 existing tests pass**.
+- Randomized state testing (about **25,000 plies** of apply/undo round-trips) found **no undo-restoration errors**.
+- An independent check-detection reference matched `GameState::is_in_check` over about **16,000 positions**.
+- However, a reachable rules/state-corruption bug exists: **kings can be captured**, and the captured king’s tracking field is never cleared.
+- There are also smaller API-enforcement, keyboard-repeat, bookkeeping, and UI issues, plus several performance cleanups.
+
+---
+
+## Severity / effort legend
+
+| Label | Meaning |
+|---|---|
+| **Impact: High** | Breaks game rules, corrupts state, or loses user data. |
+| **Impact: Medium** | Wrong behaviour in reachable situations, or public-API rules violations. |
+| **Impact: Low** | Cosmetic, edge-case, maintainability, or minor UX. |
+| **Effort: Low** | Local change, likely under ~30 minutes. |
+| **Effort: Medium** | Touches multiple files or requires API/test changes (~1–3 hours). |
+
+**Recommended fix order:** P0 first, then P1, then P2/P3.
+
+---
+
+## Ranked backlog
+
+| Rank | Finding | Impact | Effort | Priority |
+|---|---|---|---|---|
+| 1 | Kings can be captured; king tracking goes stale | High | Medium | **P0** |
+| 2 | Holding `Z` repeatedly undoes moves (key-repeat) | Medium | Low | **P1** |
+| 3 | `dama-core` accepts illegal promotion choices | Medium | Low | **P1** |
+| 4 | `apply` does not validate move legality or pending state | Medium | Medium | **P2** |
+| 5 | `move_count` counts king-placement entries, so “Undo 2 moves” is wrong | Low–Medium | Low | **P2** |
+| 6 | Undoing a king placement strands the opponent kingless | Low–Medium | Medium | **P2** |
+| 7 | Redundant dama one-step moves for bishops/queens/kings | Low | Low | **P3** |
+| 8 | `simulate` clones the full history for every candidate move | Low–Medium | Medium | **P3** |
+| 9 | Terminal check and UI each generate legal moves | Low–Medium | Medium | **P3** |
+| 10 | Dead `pins`/`checks` computation and unused types | Low | Low | **P3** |
+
+---
+
+# Bugs and errors
+
+## 1. Kings can be captured; king tracking goes stale — P0
+
+### What happens
+
+A king is treated as an ordinary capturable piece by the move generators. When one is captured, the engine removes the piece from the board but never clears the victim’s `white_king`/`black_king` field. The game then continues with a stale king location, so check detection, legal-move filtering, and mate/stalemate detection operate on a square that no longer contains a king.
+
+### Reachable path A — promote to King on an attacked square
+
+`choose_promotion(Kind::King)` creates the King without checking whether that square is attacked. Because the promotion move was legality-filtered while the side still had no king, the move is accepted; the new King can then be captured on the opponent’s next turn.
+
+**Verified reproduction (coordinates are `(row, col)`, rows 0..7 top-to-bottom):**
+
+1. White has no king and `promotion_count(White) == 1`.
+2. Board contains:
+   - White pawn at `(1,2)`
+   - Black rook at `(0,5)`
+   - `(0,3)` and `(0,4)` empty
+   - A safe black king elsewhere
+3. Apply White’s second promotion: `(1,2) -> (0,2)`.
+4. `apply` returns `Outcome::NeedsPromotionChoice`.
+5. Call `choose_promotion(Kind::King)`.
+6. `legal_moves()` now contains `(0,5) -> (0,2)` (Black rook captures the White King).
+7. Apply that capture:
+   - `board[0][2]` becomes a Black rook.
+   - `white_king` remains `Some((0,2))`.
+   - The game does not end.
+
+**Why the promotion move passed legality:** `legal_moves` simulates each candidate and checks the mover’s own king. Before the promotion, White has no king, so the simulation sees no king to protect. The King is created after the move, and `choose_promotion` never re-checks safety.
+
+### Reachable path B — place a king next to the enemy king
+
+`place_king` accepts any candidate pawn with no safety check, including a pawn adjacent to the enemy king.
+
+**Verified reproduction:**
+
+1. White’s first promotion auto-queens and asks to place Black’s King.
+2. Place Black’s King at `(6,7)`.
+3. Black’s first promotion auto-queens and asks to place White’s King.
+4. Choose White’s pawn at `(5,7)`, directly beside Black’s King.
+5. White is now in check from the adjacent Black King.
+6. White’s `legal_moves()` includes `(5,7) -> (6,7)`, capturing the Black King.
+7. After applying it, `black_king` still equals `Some((6,7))` while the board contains White’s King on that square.
+
+### Root cause references
+
+- Move generators allow King targets:
+  - [`generate_piece`](dama-core/src/state.rs#L201-L215)
+  - [`generate_king`](dama-core/src/state.rs#L353-L377)
+  - [`generate_dama`](dama-core/src/state.rs#L381-L415)
+- `apply_core` updates only the mover’s King pointer; it has no captured-King handling:
+  - [`apply_core`](dama-core/src/state.rs#L729-L751)
+- `choose_promotion` never checks safety:
+  - [`choose_promotion`](dama-core/src/state.rs#L599-L617)
+- `place_king` never checks safety:
+  - [`place_king`](dama-core/src/state.rs#L619-L648)
+- `check_terminal` relies on `legal_moves`/`is_in_check`, which rely on the stale pointer:
+  - [`check_terminal`](dama-core/src/state.rs#L795-L806)
+  - [`is_in_check`](dama-core/src/state.rs#L135-L137)
+
+### Consequences
+
+- The game can continue with one side having no king.
+- `is_in_check` may report phantom checks or miss real ones.
+- `legal_moves` may allow or reject moves based on a non-existent king.
+- Checkmate/stalemate results can be wrong.
+- The UI can highlight/allow a King capture because it trusts `legal_moves`.
+
+### Suggested fix
+
+1. **Forbid King captures in move generation** as a defensive invariant:
+   - In `legal_moves`, drop any move whose `captured` piece is `Kind::King`.
+   - Optionally add the same guard in each generator.
+2. **Validate King creation:**
+   - `choose_promotion(Kind::King)`: reject/refuse the choice if the resulting King would be in check.
+   - `place_king`: reject squares that leave the new King in check; at minimum, reject squares adjacent to the enemy King.
+3. Decide the intended rule for unsafe placements. If placing under attack is allowed, document it; either way, never allow a King to be captured, and keep all king pointers in sync if capture ever becomes legal.
+4. Add regression tests for both paths above.
+
+### Regression tests to add
+
+- `king_promotion_into_attack_is_rejected`
+- `king_cannot_capture_king`
+- `king_capture_never_leaves_stale_king_pointer`
+- `place_king_never_allows_adjacent_enemy_king`
+
+---
+
+## 2. Holding `Z` repeatedly undoes moves — P1
+
+### What happens
+
+`update` uses `i.key_pressed(Key::Z)`, `Key::R`, and `Key::Escape`:
+
+- [`update` keyboard block](dama-ui/src/main.rs#L504-L527)
+
+In egui 0.29, `InputState::key_pressed` explicitly **includes key-repeat events** (documented in the egui source, around lines 582–587). Holding `Z` therefore calls `undo()` every repeat frame and can rewind many moves, potentially the whole game.
+
+`R` resets repeatedly (mostly harmless) and `Escape` closes repeatedly (harmless).
+
+### Fix
+
+Ignore repeat events for destructive shortcuts. For example:
+
+```rust
+let pressed_once = |i: &egui::InputState, key: egui::Key| {
+    i.events.iter().any(|e| matches!(
+        e,
+        egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key
+    ))
+};
+```
+
+Then use `pressed_once(&i, egui::Key::Z)`, etc.
+
+### Tests
+
+- Add a UI-level (or extracted input-helper) test that a repeat event does not trigger undo.
+- Manual check: hold `Z` for two seconds; only one move should be undone.
+
+---
+
+## 3. `dama-core` accepts illegal promotion choices — P1
+
+### What happens
+
+The documented 2nd/4th/etc. promotion allows only **K / Q / R / N** (King only if the player has none; no Bishop, no Pawn). See [README rules](README.md#L60-L70).
+
+The UI offers only the legal set:
+
+- [`Phase::Promotion` choices](dama-ui/src/main.rs#L438-L444)
+
+But `choose_promotion` only rejects a second King:
+
+- [`choose_promotion`](dama-core/src/state.rs#L599-L617)
+
+A library caller can pass `Kind::Pawn` or `Kind::Bishop`; the Pawn case leaves an immobile pawn on the last rank. The King case has an `assert!`, but Pawn/Bishop are accepted.
+
+### Fix
+
+Validate `kind` against the allowed set inside `choose_promotion`, preferably returning `Result` rather than panicking. Keep the UI filtering as a convenience, not the only enforcement.
+
+### Tests
+
+- `choose_promotion_rejects_pawn`
+- `choose_promotion_rejects_bishop`
+- `choose_promotion_accepts_queen_rook_knight`
+- `choose_promotion_rejects_second_king` (already covered indirectly)
+
+---
+
+## 4. `apply` trusts the caller completely — P2
+
+### What happens
+
+`apply` does not verify that:
+
+- the `Move` is in `legal_moves`;
+- it is the side to move;
+- `mv.piece` matches `board[mv.from]`;
+- no promotion or king-placement decision is pending.
+
+Reference: [`apply`](dama-core/src/state.rs#L540-L597).
+
+The UI only passes moves from `legal_moves`, so current UI play is unaffected. But `dama-core` is documented as pure rules, and a library caller can corrupt state by passing an illegal move or calling `apply` during a pending decision.
+
+### Fix
+
+Pick one:
+
+- Document the precondition clearly and add `debug_assert!` checks; or
+- Add a checked `try_apply` returning `Result<Outcome, IllegalMove>`, and keep `apply` as an unchecked internal/UI path.
+
+At minimum, assert in debug builds:
+- `self.pending.is_none()`
+- `mv.piece == board[mv.from]`
+- `mv.piece.color == side_to_move()`
+- the move exists in `legal_moves()` (expensive; maybe debug-only)
+
+---
+
+## 5. `move_count` counts king-placement entries — P2
+
+### What happens
+
+`move_count` returns `history.len()`:
+
+- [`move_count`](dama-core/src/state.rs#L146-L148)
+- `history` includes `LogEntry::KingPlacement`: [`LogEntry`](dama-core/src/state.rs#L43-L53), pushed by `place_king` at [L637-L640](dama-core/src/state.rs#L637-L640)
+
+Therefore one real move plus its king placement reports `2`. The game-over dialog uses `move_count() >= 2` to enable “Undo 2 moves”:
+
+- [`can_undo_two`](dama-ui/src/main.rs#L456-L475)
+
+The button can be enabled when only one real move exists, and `undo_moves(2)` then rewinds only one move.
+
+### Fix
+
+- Count only `LogEntry::Move` variants in `move_count`; or
+- Rename the current method to `history_len` and add a real `move_count`.
+
+Update the existing test that asserts `move_count() == 2` after one move + placement:
+
+- [`undo_moves_skips_king_placement_side_effect`](dama-core/src/state.rs#L1215-L1234)
+
+### Tests
+
+- `move_count_ignores_king_placement`
+- `game_over_undo_button_requires_two_real_moves`
+
+---
+
+## 6. Undoing a king placement strands the opponent kingless — P2
+
+### What happens
+
+When the last history entry is `KingPlacement`, `undo` restores the pawn and clears the king pointer, but does **not** restore the pending king-placement state and does **not** undo the promotion move:
+
+- [`undo`](dama-core/src/state.rs#L650-L701)
+- KingPlacement branch: [L692-L699](dama-core/src/state.rs#L692-L699)
+
+After pressing `Z` right after choosing the opponent’s King:
+
+- the promotion move remains (and `promotion_count` remains incremented);
+- the opponent’s King disappears;
+- the first-promotion “spawn opponent’s King” branch will not run again for that side;
+- the opponent can only get a King later by choosing King at their 2nd/4th promotion.
+
+The README describes `Z` as undoing one entry, including a promotion side effect:
+
+- [README controls](README.md#L35-L40)
+
+So this may be intentional. But it produces a position the rules cannot normally create, and it lets a player bypass the first-promotion King requirement.
+
+### Fix options
+
+Preferred: when undoing a `KingPlacement`, also undo the underlying promotion move (i.e. treat the whole promotion+placement as one undo unit).
+
+Alternative: re-open the `NeedsKingPlacement` decision after undoing the placement, leaving the promotion in place.
+
+If the current behaviour is kept deliberately, document it as an explicit exception and add a test.
+
+### Tests
+
+- `undo_after_king_placement_restores_pending_placement` or `undo_after_king_placement_undoes_promotion`
+- `first_promotion_always_leaves_opponent_with_king_or_pending_choice`
+
+---
+
+# Optimizations
+
+## 7. Remove redundant dama one-step moves for Bishop/Queen/King — P3
+
+`generate_piece` always calls `generate_dama`:
+
+- [`generate_piece`](dama-core/src/state.rs#L201-L215)
+
+For Bishop/Queen/King, the one-step diagonal moves from `generate_dama` duplicate moves already generated by:
+
+- [`generate_bishop`](dama-core/src/state.rs#L311-L330)
+- [`generate_king`](dama-core/src/state.rs#L353-L377)
+
+The duplicates are then collapsed by the linear scan in `legal_moves`:
+
+- [`legal_moves` dedupe](dama-core/src/state.rs#L174-L185)
+
+The dedupe is still necessary for en passant vs. a plain dama step, but it is doing extra work for every Bishop/Queen/King.
+
+**Fix:** split `generate_dama` into `generate_dama_step` and `generate_dama_jump`; call the step only for Pawn/Knight/Rook (and any other kind that does not already have diagonal one-step movement), and the jump for all kinds.
+
+**Impact:** fewer candidates to simulate; simpler dedupe. Low risk.
+
+---
+
+## 8. Avoid cloning full history in `simulate` — P3
+
+Every candidate move is tested by cloning the whole `GameState`:
+
+- [`legal_moves` filter](dama-core/src/state.rs#L159-L166)
+- [`simulate`](dama-core/src/state.rs#L753-L757)
+
+`GameState` includes the growing `history: Vec<LogEntry>`, pending state, and promotion logs. A long game makes each `legal_moves` call copy the entire history once per candidate.
+
+**Fix:** use a lightweight simulation position containing only:
+- board,
+- `white_king` / `black_king`,
+- `white_to_move`,
+- `en_passant`.
+
+Or apply/revert on a scratch board instead of cloning the whole state.
+
+**Impact:** scales better with game length; no rule changes.
+
+---
+
+## 9. Eliminate double legal-move generation per move — P3
+
+`apply` calls `check_terminal`, which calls `legal_moves`:
+
+- [`apply`](dama-core/src/state.rs#L540-L597)
+- [`check_terminal`](dama-core/src/state.rs#L795-L806)
+
+Then the UI immediately calls `legal_moves` again in `enter_playing`:
+
+- [`enter_playing`](dama-ui/src/main.rs#L117-L123)
+
+So each move generates/simulates all legal moves twice.
+
+**Fix options:**
+- Return the legal-move list from `apply` (e.g. `Outcome::Continue { legal: Vec<Move> }`), or
+- Add a cached legal-move list on `GameState`, invalidated by apply/undo, or
+- Add `apply_with_legal_moves` for the UI.
+
+**Impact:** roughly halves move-generation work during play.
+
+---
+
+## 10. Remove dead pin/check machinery — P3
+
+`pins_and_checks_for` returns `(bool, Vec<Pin>, Vec<Check>)`:
+
+- [`pins_and_checks_for`](dama-core/src/state.rs#L419-L536)
+
+Only the boolean is consumed:
+
+- [`is_in_check`](dama-core/src/state.rs#L135-L137)
+- [`legal_moves` filter](dama-core/src/state.rs#L159-L166)
+- [`check_terminal`](dama-core/src/state.rs#L795-L806)
+
+The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. Returning just `bool` simplifies the code and avoids unnecessary bookkeeping. If a future threat API needs pins/checks, expose them separately.
+
+---
+
+## 11. Smaller performance / cleanup items
+
+- `legal_moves` dedupe is **O(n²)** ([state.rs](dama-core/src/state.rs#L174-L185)); with only ~50 moves it is not a bottleneck, but a sort/hash or removing redundant moves (item 7) makes it cheaper.
+- `draw_board` calls `is_in_check` for both colors every frame ([main.rs](dama-ui/src/main.rs#L290-L291)), even during game-over/promotion phases. Compute only on state change or only when a king exists.
+- Unused public helpers/types: `Move::simple` ([moves.rs](dama-core/src/moves.rs#L20-L22)), `Color::char`, `Kind::char` ([piece.rs](dama-core/src/piece.rs#L18-L20), [L40-L42]), `Pin`/`Check` aliases. Remove or use them.
+
+---
+
+# Minor UX / polish
+
+- **Cannot deselect by clicking the selected piece.** Clicking it again just re-selects it ([main.rs](dama-ui/src/main.rs#L194-L205)). Toggle to `None` when the same square is clicked.
+- **Own pieces have no pointing-hand cursor.** `actionable` only covers move targets, capture victims, and king candidates ([main.rs](dama-ui/src/main.rs#L395-L401)).
+- **Raw tuple coordinates are shown to users.** “last: (6, 1) → (4, 1)” and the promotion prompt use `{:?}` tuples ([main.rs](dama-ui/src/main.rs#L247), [L428-L435)); algebraic notation (e.g. `b2–b4`) would be clearer.
+- **No cancel path for the promotion modal.** While `Phase::Promotion` is active, `Z` is ignored ([main.rs](dama-ui/src/main.rs#L131-L142)). Only choosing a piece, `R`, or quitting works.
+- **No draw rules beyond stalemate.** Threefold repetition, the 50-move rule, and insufficient material are not implemented. This may be intentional, but it should be documented.
+- **No confirmation for reset/quit.** `R` and `Esc` immediately reset/close ([main.rs](dama-ui/src/main.rs#L504-L527)). Not necessarily a bug, but combined with key-repeat it is easy to trigger accidentally.
+- **Missing `LICENSE` file.** The README says Apache-2.0, but the repository root has no license text. Add the Apache-2.0 `LICENSE` and any required NOTICE for the upstream project.
+- **Starting position asymmetry.** Black rooks are on b8/h8 while White rooks are on a1/g1. This matches the original Python project’s board, so it is likely intentional, but note it if symmetric setup was expected.
+
+---
+
+# Suggested fix order (checklist)
+
+- [ ] **P0:** Block King captures; validate `choose_promotion(King)` and `place_king` safety; add regression tests.
+- [ ] **P1:** Ignore key-repeat events for `Z`/`R`/`Esc`.
+- [ ] **P1:** Enforce legal promotion kinds in `dama-core`.
+- [ ] **P2:** Add `apply` validation (or documented checked API).
+- [ ] **P2:** Make `move_count` count only real moves; fix game-over undo enablement.
+- [ ] **P2:** Fix undo of `KingPlacement` so it either undoes the promotion or re-opens the placement choice.
+- [ ] **P3:** Remove redundant dama one-step generation; simplify dedupe.
+- [ ] **P3:** Replace full-`GameState` simulation clones with a lightweight position.
+- [ ] **P3:** Avoid double legal-move generation between core and UI.
+- [ ] **P3:** Remove dead pins/checks; clean up unused helpers.
+- [ ] **Polish:** selection toggle, cursor, algebraic notation, cancel path, license, draw rules.
+
+---
+
+# Verification notes
+
+- `cargo test --workspace`: **25 passed, 0 failed**.
+- `cargo clippy --workspace --all-targets`: no warnings from the project (only Cargo’s usual stderr framing).
+- Temporary randomized test run (removed afterward):
+  - ~25,000 plies of random legal play, with apply → undo → re-apply round-trips.
+  - Undo restored the exact `GameState` debug representation every time, except where the King-capture bug corrupted state.
+  - Kings’ board positions matched `white_king`/`black_king` until a King was captured.
+- Temporary independent check-detection test (removed afterward):
+  - Compared `GameState::is_in_check` against a separate attack detector over ~16,000 positions from legal random play.
+  - No mismatches found.
+- Working tree was clean after removing the temporary probes; no repository files were modified for this review.
+
+---
+
+# Appendix — minimal reproduction recipes
+
+## A. Promote to King into an attacked square
+
+```text
+White: no king, promotion_count(White) == 1
+White pawn at (1,2)
+Black rook at (0,5)
+(0,3) and (0,4) empty
+Black king somewhere safe
+
+1. Apply (1,2) -> (0,2) promotion.
+2. choose_promotion(Kind::King).
+3. legal_moves() includes Black (0,5) -> (0,2).
+4. Apply that capture.
+5. Observe: white_king is still Some((0,2)); board[0][2] is a Black rook.
+```
+
+## B. Place a king next to the enemy king
+
+```text
+1. White's first promotion auto-queens; place Black's King at (6,7).
+2. Black's first promotion auto-queens; place White's King at (5,7).
+3. White to move; White's King is adjacent to Black's King.
+4. legal_moves() includes (5,7) -> (6,7), capturing the Black King.
+5. Apply it; black_king remains Some((6,7)).
+```
+
+## C. Key repeat
+
+```text
+1. Play a few moves.
+2. Hold Z for two seconds.
+3. Observe multiple undos (one per key-repeat event).
+```
+
+## D. Game-over undo enablement
+
+```text
+1. Reach a position with one real move plus a KingPlacement history entry.
+2. Check mate/stalemate.
+3. Game over dialog enables “Undo 2 moves” although only one real move exists.
+4. undo_moves(2) rewinds one move and returns to the start.
+```
