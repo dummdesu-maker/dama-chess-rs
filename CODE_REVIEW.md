@@ -516,7 +516,7 @@ boolean needs; `check_detection_respects_blockers` and the checkmate/dama-jump-c
 - [x] **P3:** Avoid double legal-move generation between core and UI. — done 2026-11-30.
 - [x] **P3:** Remove dead pins/checks; clean up unused helpers. — pins/checks done 2026-11-30; `Move::simple`, `Color::char`, `Kind::char` remain as third-party API affordances.
 - [x] **Polish:** selection toggle, cursor, algebraic notation, cancel path, license. — done 2026-11-30.
-- [x] **CI:** `.github/workflows/ci.yml` runs fmt, clippy and nextest on `windows-latest`. — added 2026-11-30; first GitHub run not observed locally (no `gh` CLI).
+- [x] **CI:** `.github/workflows/ci.yml` runs fmt, clippy and nextest on `windows-latest`. — added 2026-11-30; its commands pass locally under Rust 1.100 (the first run caught new `needless_range_loop` lints in 1.100, now fixed).
 - [ ] **Draw rules, reset/quit confirmation** — intentionally out of scope (new feature / not a bug).
 
 ---

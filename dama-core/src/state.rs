@@ -858,9 +858,9 @@ impl GameState {
 
     fn squares_with(&self, color: Color, kind: Kind) -> Vec<Square> {
         let mut out = Vec::new();
-        for r in 0..8 {
-            for c in 0..8 {
-                if let Some(p) = self.board[r][c] {
+        for (r, row) in self.board.iter().enumerate() {
+            for (c, square) in row.iter().enumerate() {
+                if let Some(p) = square {
                     if p.color == color && p.kind == kind {
                         out.push((r, c));
                     }
@@ -924,13 +924,11 @@ mod tests {
         let gs = GameState::new();
         let mut w = 0;
         let mut b = 0;
-        for r in 0..8 {
-            for c in 0..8 {
-                if let Some(p) = gs.board[r][c] {
-                    match p.color {
-                        Color::White => w += 1,
-                        Color::Black => b += 1,
-                    }
+        for row in &gs.board {
+            for p in row.iter().flatten() {
+                match p.color {
+                    Color::White => w += 1,
+                    Color::Black => b += 1,
                 }
             }
         }
@@ -1322,14 +1320,13 @@ mod tests {
         assert!(!matches!(outcome, Outcome::NeedsKingPlacement { .. }));
 
         assert_eq!(gs.king_of(Color::Black), Some((3, 7)));
-        let mut black_kings = 0;
-        for r in 0..8 {
-            for c in 0..8 {
-                if gs.board[r][c].is_some_and(|p| p.color == Color::Black && p.kind == Kind::King) {
-                    black_kings += 1;
-                }
-            }
-        }
+        let black_kings = gs
+            .board
+            .iter()
+            .flatten()
+            .flatten()
+            .filter(|p| p.color == Color::Black && p.kind == Kind::King)
+            .count();
         assert_eq!(black_kings, 1);
     }
 

@@ -84,8 +84,8 @@ former is a new feature, the latter the review itself called "not necessarily a 
 code, do not assume.
 
 Repo level: `cargo fmt --check` passes, `LICENSE` is the Apache-2.0 text the README claims, and
-`.github/workflows/ci.yml` runs fmt/clippy/nextest on `windows-latest`. The CI run has not been
-observed locally (no `gh` CLI); treat its first GitHub run as unverified.
+`.github/workflows/ci.yml` runs fmt/clippy/nextest on `windows-latest`. Its commands pass locally
+under Rust 1.100; GitHub's own run was not observed here (no `gh` CLI).
 
 ## Commits and pushes
 
