@@ -1,0 +1,106 @@
+# AGENTS.md
+
+Guidance for coding agents in this repository. Read it before the first action.
+
+## Always use token-diet
+
+**Every** coding, debugging, and Q&A task in this repo runs under the **token-diet** skill. Load it
+before you act (`skill` tool, or read `.dsh/skills/token-diet/SKILL.md`). Always-on: no exceptions,
+no per-task opt-out. The skill is authoritative; its rules in short:
+
+- **Prose** — answer or diff first. No greetings, filler, play-by-play, or post-edit recap. Keep
+  paths, symbols, commands, and errors exact.
+- **Code** — reuse what exists, then stdlib/platform, then the smallest flat implementation. No
+  speculative abstraction, wrapper, option, or new dependency. Never cut validation, error
+  handling, type safety, or security.
+- **Context** — search with `rg`/grep and read only relevant line ranges; never dump whole large
+  files or noisy logs; patch with targeted edits, not rewrites.
+
+## What this is
+
+Rust port of [marckoxx/Dama-Chess](https://github.com/marckoxx/Dama-Chess): chess + checker-style
+"dama" moves, with the Python original's terminal prompts replaced by in-window egui dialogs.
+`README.md` documents the rules and the bugs fixed relative to the original.
+
+## Commands
+
+| Task | Command |
+|---|---|
+| Test everything | `cargo nextest run --workspace` |
+| Lint | `cargo clippy --workspace --all-targets` |
+| Format | `cargo fmt --all` |
+| Run the game | `cargo run --release -p dama-ui` |
+
+30 tests: 23 in `dama-core`, 7 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
+later builds are fast. `target/` is ignored; `Cargo.lock` is tracked on purpose (this workspace
+ships a binary).
+
+**Agents run the suite with nextest, always:** `cargo nextest run --workspace`. Do not substitute
+plain `cargo test` for it — if nextest is missing, install it (`cargo install cargo-nextest --locked`)
+and use the fallback only while that install runs. nextest does not run doctests; this workspace has
+none (`cargo test --workspace --doc` if they are ever added).
+
+## Layout
+
+- `dama-core/src/piece.rs` — `Color`, `Kind`, `Piece`; the Python `"--"` sentinel is `Option<Piece>`.
+- `dama-core/src/moves.rs` — `Square = (usize, usize)` and the self-describing `Move`.
+- `dama-core/src/state.rs` — `GameState`: board, turn, move generation, check, apply/undo,
+  promotion and king-placement outcomes, all core tests (inline `#[cfg(test)]`).
+- `dama-ui/src/main.rs` — `DamaApp`, board painting, clicks, modals, keyboard, UI tests.
+- `CODE_REVIEW.md` — code-review findings and fix backlog (see *Known open defects*).
+
+## Invariants
+
+- **`dama-core` is pure rules**: no I/O, no external dependencies, no egui types. The UI never
+  re-implements a rule.
+- Coordinates are `(row, col)` with row 0 = Black's back rank (rank 8), col 0 = file a; White moves
+  toward row 0. The UI shows these raw tuples (e.g. `(6, 1)`), not algebraic notation.
+- `Move::captured` stores the victim **and its square** — not `to` — because dama jumps and en
+  passant land on an empty square, and `undo` replays history with no other state.
+- Legality = generate candidates, simulate each, drop moves leaving the mover's king in check, then
+  collapse duplicate `from/to` (a capture strictly dominates the plain step). Pins fall out of the
+  simulation; there is no separate pin parameter.
+- Kings are never captured or created in check: `legal_moves` drops King captures,
+  `promotion_choices` hides King when the square is attacked, and `place_king` rejects attacked
+  squares.
+- `GameState::history` is the truth for undo. Outcomes that need input
+  (`NeedsPromotionChoice`, `NeedsKingPlacement`) leave `pending` set until
+  `choose_promotion` / `place_king` resolves it.
+- The UI holds a `Phase` (`Playing` / `Promotion` / `KingPlacement` / `GameOver`); state and rules
+  stay in core.
+- Public core surface: `GameState` plus `apply`, `choose_promotion`, `promotion_choices`,
+  `place_king`, `undo` and read-only accessors. Everything else may change freely.
+
+## Known open defects
+
+`CODE_REVIEW.md` is the verified backlog. Its P0 (#1, kings capturable / king tracking going stale)
+and the promotion-kind check (#3) are **fixed in the working tree** and covered by regression tests.
+Everything else there is still open — check the code, do not assume. Highest remaining: holding `Z`
+key-repeats undos, `apply` validates nothing, `move_count` counts king-placement entries, undoing a
+placement strands the opponent kingless.
+
+Repo-level gaps: `cargo fmt --check` passes now; there is no `LICENSE` file despite the README's
+Apache-2.0 claim, and there is no CI.
+
+## Commits and pushes
+
+- **Commit and push every turn.** At the end of each turn, stage the files you changed, commit
+  with a message that names the change, and push to the current branch's upstream (`git push`).
+  A turn with no tracked-file changes has nothing to commit; still push any unpushed commits.
+- Commit only what the task owns: source, tests, docs, config. **Never commit `.dsh/`** — it is
+  agent-local session state and is in `.gitignore`.
+- If the push fails (no remote, no credentials, offline), commit anyway, report the failure and
+  the exact command, and do not silently skip it.
+- Never rewrite published history (`--force`, amending pushed commits) unless the user asks.
+
+## Change rules
+
+- Fix the root cause once in the shared code; grep every caller before editing.
+- Every rules fix ships with a regression test. Core tests live inline in `state.rs`; UI tests
+  either drive `handle_click` or paint into a headless `egui::Context` and assert on emitted
+  shapes.
+- No new dependency if stdlib or an existing crate can do it; no new features (draw rules, engine,
+  settings) unless asked.
+- Keep the UI's phase model intact: resolve a click, then mutate `GameState`, never the reverse.
+- Before claiming done, run `cargo nextest run --workspace`, `cargo clippy --workspace --all-targets`,
+  and `cargo fmt --all -- --check`, and state what you ran.

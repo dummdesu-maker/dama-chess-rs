@@ -17,6 +17,12 @@ pub struct Move {
 
 impl Move {
     pub fn simple(from: Square, to: Square, piece: Piece) -> Self {
-        Self { from, to, piece, captured: None, is_promotion: false }
+        Self {
+            from,
+            to,
+            piece,
+            captured: None,
+            is_promotion: false,
+        }
     }
 }

@@ -147,6 +147,19 @@ impl GameState {
         self.history.len()
     }
 
+    /// Kinds offered for a pending promotion on `square`: the standard picks,
+    /// plus King when the player has none and the square is not attacked.
+    pub fn promotion_choices(&self, square: Square) -> Vec<Kind> {
+        let color = self.board[square.0][square.1]
+            .expect("promotion square must be occupied")
+            .color;
+        let mut kinds = vec![Kind::Queen, Kind::Rook, Kind::Knight];
+        if self.king_of(color).is_none() && !self.would_be_in_check(color, square) {
+            kinds.push(Kind::King);
+        }
+        kinds
+    }
+
     // ---------- move generation ----------
 
     pub fn legal_moves(&self) -> Vec<Move> {
@@ -158,6 +171,9 @@ impl GameState {
         // dama-move pins, and the "king walks into check" case uniformly.
         let legal: Vec<Move> = candidates
             .into_iter()
+            // A king is checkmated, never captured; taking one would leave the
+            // `white_king`/`black_king` pointer stale.
+            .filter(|mv| mv.captured.map(|(p, _)| p.kind) != Some(Kind::King))
             .filter(|mv| {
                 let sim = self.simulate(*mv);
                 let (in_check, _, _) = sim.pins_and_checks_for(mv.piece.color);
@@ -560,7 +576,13 @@ impl GameState {
                 if self.king_of(enemy).is_some() {
                     return self.check_terminal();
                 }
-                let candidates = self.squares_with(enemy, Kind::Pawn);
+                // A new king may not appear in check. If every pawn is
+                // attacked the opponent stays kingless until they promote.
+                let candidates: Vec<Square> = self
+                    .squares_with(enemy, Kind::Pawn)
+                    .into_iter()
+                    .filter(|&sq| !self.would_be_in_check(enemy, sq))
+                    .collect();
                 if candidates.is_empty() {
                     return self.check_terminal();
                 }
@@ -606,6 +628,10 @@ impl GameState {
                     kind != Kind::King || self.king_of(color).is_none(),
                     "cannot promote to a second king"
                 );
+                assert!(
+                    self.promotion_choices(square).contains(&kind),
+                    "invalid promotion choice: {kind:?}"
+                );
                 self.complete_promotion(square, kind);
                 self.check_terminal()
             }
@@ -628,6 +654,10 @@ impl GameState {
                     pawn.map(|p| (p.color, p.kind)),
                     Some((placing_color, Kind::Pawn)),
                     "place_king called with invalid square"
+                );
+                assert!(
+                    !self.would_be_in_check(placing_color, square),
+                    "place_king would create a king in check"
                 );
                 self.board[square.0][square.1] = Some(Piece::new(placing_color, Kind::King));
                 match placing_color {
@@ -754,6 +784,17 @@ impl GameState {
         let mut s = self.clone();
         s.apply_core(mv);
         s
+    }
+
+    /// Would `color`'s king be in check if one stood on `square`?
+    fn would_be_in_check(&self, color: Color, square: Square) -> bool {
+        let mut probe = self.clone();
+        probe.board[square.0][square.1] = Some(Piece::new(color, Kind::King));
+        match color {
+            Color::White => probe.white_king = Some(square),
+            Color::Black => probe.black_king = Some(square),
+        }
+        probe.is_in_check(color)
     }
 
     fn complete_promotion(&mut self, square: Square, kind: Kind) {
@@ -1023,7 +1064,9 @@ mod tests {
 
     #[test]
     fn promotion_to_king_registers_and_undo_clears_it() {
-        let mut gs = GameState::new();
+        // Empty board: on the opening position the black rook on (0, 1)
+        // attacks the promotion square, and a King may not appear in check.
+        let mut gs = empty_state();
         gs.board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
         // Seed one promotion so the next one asks the player.
         gs.white_promotions.push(((0, 7), Kind::Queen));
@@ -1047,6 +1090,92 @@ mod tests {
             Some((Color::White, Kind::Pawn))
         );
         assert_eq!(gs.board[0][0], None);
+    }
+
+    /// A king must never be capturable: `legal_moves` drops every capture of a
+    /// King so the `white_king`/`black_king` pointers can never go stale.
+    #[test]
+    fn king_cannot_be_captured() {
+        let mut gs = empty_state();
+        gs.board[0][2] = Some(Piece::new(Color::White, Kind::King));
+        gs.white_king = Some((0, 2));
+        gs.board[0][3] = Some(Piece::new(Color::Black, Kind::Rook));
+        gs.white_to_move = false;
+
+        let captures_king = |m: &Move| m.captured.map(|(p, _)| p.kind) == Some(Kind::King);
+        assert!(
+            gs.legal_moves().iter().all(|m| !captures_king(m)),
+            "no legal move may capture a king"
+        );
+    }
+
+    /// Placing an opponent's king on a square our pieces attack would put it
+    /// in check the moment it appears. Such pawns must not be offered.
+    #[test]
+    fn king_placement_never_offers_an_attacked_pawn() {
+        let mut gs = empty_state();
+        gs.board[1][2] = Some(Piece::new(Color::White, Kind::Pawn));
+        gs.board[3][0] = Some(Piece::new(Color::Black, Kind::Pawn));
+        gs.board[6][0] = Some(Piece::new(Color::Black, Kind::Pawn));
+        gs.board[3][7] = Some(Piece::new(Color::White, Kind::Rook));
+        gs.white_to_move = true;
+
+        let m = find_move(&gs, (1, 2), (0, 2)).unwrap();
+        let Outcome::NeedsKingPlacement { candidates, .. } = gs.apply(m) else {
+            panic!("first promotion should ask where to place the black king");
+        };
+        assert!(
+            !candidates.contains(&(3, 0)),
+            "square (3, 0) is attacked by the white rook, candidates: {candidates:?}"
+        );
+        assert!(
+            candidates.contains(&(6, 0)),
+            "the safe black pawn must stay on offer, candidates: {candidates:?}"
+        );
+    }
+
+    /// Review repro: a King promoted onto a square the enemy rook attacks
+    /// must not be offered, because the enemy could capture it.
+    #[test]
+    fn promotion_choice_omits_king_on_an_attacked_square() {
+        let mut gs = empty_state();
+        gs.board[1][2] = Some(Piece::new(Color::White, Kind::Pawn));
+        gs.board[0][5] = Some(Piece::new(Color::Black, Kind::Rook));
+        gs.white_promotions.push(((7, 0), Kind::Queen));
+        gs.white_to_move = true;
+
+        let m = find_move(&gs, (1, 2), (0, 2)).unwrap();
+        assert!(matches!(gs.apply(m), Outcome::NeedsPromotionChoice { .. }));
+        assert_eq!(
+            gs.promotion_choices((0, 2)),
+            vec![Kind::Queen, Kind::Rook, Kind::Knight]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid promotion choice")]
+    fn promotion_into_check_cannot_be_chosen() {
+        let mut gs = empty_state();
+        gs.board[1][2] = Some(Piece::new(Color::White, Kind::Pawn));
+        gs.board[0][5] = Some(Piece::new(Color::Black, Kind::Rook));
+        gs.white_promotions.push(((7, 0), Kind::Queen));
+        gs.white_to_move = true;
+
+        let m = find_move(&gs, (1, 2), (0, 2)).unwrap();
+        assert!(matches!(gs.apply(m), Outcome::NeedsPromotionChoice { .. }));
+        let _ = gs.choose_promotion(Kind::King);
+    }
+
+    #[test]
+    #[should_panic(expected = "king in check")]
+    fn place_king_rejects_an_attacked_square() {
+        let mut gs = empty_state();
+        gs.board[3][0] = Some(Piece::new(Color::Black, Kind::Pawn));
+        gs.board[3][7] = Some(Piece::new(Color::White, Kind::Rook));
+        gs.pending = Some(Pending::KingPlacement {
+            placing_color: Color::Black,
+        });
+        gs.place_king((3, 0));
     }
 
     #[test]

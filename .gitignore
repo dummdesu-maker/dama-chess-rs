@@ -44,6 +44,8 @@ $RECYCLE.BIN/
 
 # Local scratch ---------------------------------------------------------------
 
+# Agent-local session state (work checkpoints, skill cache, workflow runs).
+.dsh/
 *.log
 *.tmp
 *.orig

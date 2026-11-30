@@ -419,7 +419,7 @@ impl DamaApp {
         match &self.phase {
             Phase::Promotion { square, color } => {
                 let mut picked: Option<Kind> = None;
-                let has_king = self.state.king_of(*color).is_some();
+                let choices = self.state.promotion_choices(*square);
                 egui::Window::new("Promotion")
                     .collapsible(false)
                     .resizable(false)
@@ -435,14 +435,15 @@ impl DamaApp {
                             square
                         ));
                         ui.horizontal(|ui| {
-                            let choices = [
-                                (Kind::Queen, "Queen"),
-                                (Kind::Rook, "Rook"),
-                                (Kind::Knight, "Knight"),
-                            ]
-                            .into_iter()
-                            .chain((!has_king).then_some((Kind::King, "King")));
-                            for (kind, label) in choices {
+                            for kind in choices {
+                                let label = match kind {
+                                    Kind::Queen => "Queen",
+                                    Kind::Rook => "Rook",
+                                    Kind::Bishop => "Bishop",
+                                    Kind::Knight => "Knight",
+                                    Kind::King => "King",
+                                    Kind::Pawn => "Pawn",
+                                };
                                 if ui.button(format!("{} {label}", kind.unicode())).clicked() {
                                     picked = Some(kind);
                                 }

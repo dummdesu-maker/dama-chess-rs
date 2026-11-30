@@ -89,10 +89,13 @@ If you'd prefer PNG sprites, replace the `ui.painter().text(...)` block in `dama
 ## Testing
 
 ```
-cargo test --workspace
+cargo nextest run --workspace
 ```
 
-Eighteen `dama-core` tests cover piece counts, pawn pushes, en passant from both colours (including the pinned case), check detection with blockers, dama-jump checks, checkmate detection, king absence at start, per-colour promotion bookkeeping, the interactive promotion round-trip, king-promotion tracking (registration, undo, rejection of a second king, and both branches of the first-promotion king placement), placing/undoing an enemy king from a highlighted pawn, and two-move undo (including skipping a king-placement side effect).
+Requires [cargo-nextest](https://nexte.st/) (`cargo install cargo-nextest --locked`); plain
+`cargo test --workspace` runs the same suite as a fallback.
+
+Twenty-three `dama-core` tests cover piece counts, pawn pushes, en passant from both colours (including the pinned case), check detection with blockers, dama-jump checks, checkmate detection, king absence at start, per-colour promotion bookkeeping, the interactive promotion round-trip, king-promotion tracking (registration, undo, rejection of a second king, and both branches of the first-promotion king placement), refusal to capture a king or create one in check, placing/undoing an enemy king from a highlighted pawn (never on an attacked square), and two-move undo (including skipping a king-placement side effect).
 
 Seven `dama-ui` tests cover the board highlights and click handling. Two of them repaint the board into an offscreen `egui::Context` and inspect the emitted shapes, so the assertions are about pixels-to-be rather than about state: a dama take must paint a green ring centred on the jumped piece and a dot on the empty landing square, and a chess capture must keep its ring on the destination square. The rest drive `handle_click` end to end — en passant played through the landing square and through the ringed pawn, and a dama take played by clicking the jumped piece.
 

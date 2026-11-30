@@ -1,18 +1,20 @@
 # Dama-Chess Rust — Code Review Findings
 
-**Scope:** `C:\Users\USER\Downloads\dama-chess-rs` (workspace: `dama-core`, `dama-ui`)  
+**Scope:** `C:\Users\USER\Documents\Cline\dama-chess-rs` (workspace: `dama-core`, `dama-ui`)  
 **Commit reviewed:** `f1ac205` (“Highlight every capture, including dama jumps and en passant”)  
 **Review date:** 2026-11-12  
-**Status:** No source changes made. This document is a fix backlog.
+**Last updated:** 2026-11-30 — P0 (#1) and the promotion-kind check (#3) fixed in the working tree  
+**Status:** #1 and #3 fixed and covered by regression tests; the remaining items below are still an open backlog. Line-number links point at `f1ac205`; use symbol names for current code.
 
 ---
 
 ## Executive summary
 
-- The workspace builds cleanly and all **25 existing tests pass**.
+- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **30 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
+- The P0 king-capture bug and the illegal-promotion-kind hole are fixed (see §1 and §3).
 - Randomized state testing (about **25,000 plies** of apply/undo round-trips) found **no undo-restoration errors**.
 - An independent check-detection reference matched `GameState::is_in_check` over about **16,000 positions**.
-- However, a reachable rules/state-corruption bug exists: **kings can be captured**, and the captured king’s tracking field is never cleared.
+- A reachable rules/state-corruption bug existed: **kings could be captured**, and the captured king’s tracking field was never cleared. Fixed 2026-11-30.
 - There are also smaller API-enforcement, keyboard-repeat, bookkeeping, and UI issues, plus several performance cleanups.
 
 ---
@@ -35,9 +37,9 @@
 
 | Rank | Finding | Impact | Effort | Priority |
 |---|---|---|---|---|
-| 1 | Kings can be captured; king tracking goes stale | High | Medium | **P0** |
+| 1 | Kings can be captured; king tracking goes stale | High | Medium | **P0** — fixed |
 | 2 | Holding `Z` repeatedly undoes moves (key-repeat) | Medium | Low | **P1** |
-| 3 | `dama-core` accepts illegal promotion choices | Medium | Low | **P1** |
+| 3 | `dama-core` accepts illegal promotion choices | Medium | Low | **P1** — fixed |
 | 4 | `apply` does not validate move legality or pending state | Medium | Medium | **P2** |
 | 5 | `move_count` counts king-placement entries, so “Undo 2 moves” is wrong | Low–Medium | Low | **P2** |
 | 6 | Undoing a king placement strands the opponent kingless | Low–Medium | Medium | **P2** |
@@ -51,6 +53,8 @@
 # Bugs and errors
 
 ## 1. Kings can be captured; king tracking goes stale — P0
+
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
 
 ### What happens
 
@@ -135,6 +139,24 @@ A king is treated as an ordinary capturable piece by the move generators. When o
 - `king_capture_never_leaves_stale_king_pointer`
 - `place_king_never_allows_adjacent_enemy_king`
 
+### Fix applied (2026-11-30)
+
+- `legal_moves` drops every move whose `captured` piece is `Kind::King`; a king can only be
+  checkmated.
+- New `GameState::promotion_choices(square)` returns Q/R/N plus King only when the player has none
+  **and** the resulting king would not be in check (`would_be_in_check` probe).
+  `choose_promotion` asserts the picked kind is in that set (so Pawn/Bishop are rejected too).
+- `apply` filters first-promotion king-placement candidates through `would_be_in_check`; the UI
+  shows the promotion buttons from `promotion_choices` instead of guessing from `king_of`.
+- `place_king` asserts the square leaves the new king out of check.
+- If every enemy pawn is attacked at the first promotion, no placement square is legal and the
+  opponent stays kingless until their next promotion.
+- Tests: `king_cannot_be_captured`, `king_placement_never_offers_an_attacked_pawn`,
+  `promotion_choice_omits_king_on_an_attacked_square`, `promotion_into_check_cannot_be_chosen`,
+  `place_king_rejects_an_attacked_square`. `promotion_to_king_registers_and_undo_clears_it` now
+  uses a safe board (the opening position's rook on (0, 1) attacks the promotion square, which is
+  exactly the bug).
+
 ---
 
 ## 2. Holding `Z` repeatedly undoes moves — P1
@@ -172,6 +194,10 @@ Then use `pressed_once(&i, egui::Key::Z)`, etc.
 ---
 
 ## 3. `dama-core` accepts illegal promotion choices — P1
+
+**Status: fixed (2026-11-30).** `choose_promotion` now rejects any kind not returned by
+`promotion_choices` (covers Pawn, Bishop, and an unsafe King), and the promotion modal takes its
+button set from the same method.
 
 ### What happens
 
@@ -405,9 +431,9 @@ The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. 
 
 # Suggested fix order (checklist)
 
-- [ ] **P0:** Block King captures; validate `choose_promotion(King)` and `place_king` safety; add regression tests.
+- [x] **P0:** Block King captures; validate `choose_promotion(King)` and `place_king` safety; add regression tests. — done 2026-11-30.
 - [ ] **P1:** Ignore key-repeat events for `Z`/`R`/`Esc`.
-- [ ] **P1:** Enforce legal promotion kinds in `dama-core`.
+- [x] **P1:** Enforce legal promotion kinds in `dama-core`. — done 2026-11-30 (same change as P0).
 - [ ] **P2:** Add `apply` validation (or documented checked API).
 - [ ] **P2:** Make `move_count` count only real moves; fix game-over undo enablement.
 - [ ] **P2:** Fix undo of `KingPlacement` so it either undoes the promotion or re-opens the placement choice.
@@ -421,8 +447,10 @@ The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. 
 
 # Verification notes
 
-- `cargo test --workspace`: **25 passed, 0 failed**.
-- `cargo clippy --workspace --all-targets`: no warnings from the project (only Cargo’s usual stderr framing).
+- Review-time: `cargo test --workspace` — **25 passed, 0 failed**.
+- Current working tree (2026-11-30): `cargo nextest run --workspace` — **30 passed, 0 skipped**;
+  `cargo clippy --workspace --all-targets -- -D warnings` — clean;
+  `cargo fmt --all -- --check` — clean.
 - Temporary randomized test run (removed afterward):
   - ~25,000 plies of random legal play, with apply → undo → re-apply round-trips.
   - Undo restored the exact `GameState` debug representation every time, except where the King-capture bug corrupted state.
@@ -435,6 +463,9 @@ The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. 
 ---
 
 # Appendix — minimal reproduction recipes
+
+These reproduce the pre-fix behaviour; A and B are now blocked by the guards above and are kept as
+regression recipes.
 
 ## A. Promote to King into an attacked square
 
