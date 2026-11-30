@@ -31,7 +31,7 @@ Rust port of [marckoxx/Dama-Chess](https://github.com/marckoxx/Dama-Chess): ches
 | Format | `cargo fmt --all` |
 | Run the game | `cargo run --release -p dama-ui` |
 
-30 tests: 23 in `dama-core`, 7 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
+36 tests: 28 in `dama-core`, 8 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
 later builds are fast. `target/` is ignored; `Cargo.lock` is tracked on purpose (this workspace
 ships a binary).
 
@@ -65,7 +65,8 @@ none (`cargo test --workspace --doc` if they are ever added).
   squares.
 - `GameState::history` is the truth for undo. Outcomes that need input
   (`NeedsPromotionChoice`, `NeedsKingPlacement`) leave `pending` set until
-  `choose_promotion` / `place_king` resolves it.
+  `choose_promotion` / `place_king` resolves it. `undo` treats a promotion and its king placement
+  as one unit; `move_count` counts played moves only (placements are not moves).
 - The UI holds a `Phase` (`Playing` / `Promotion` / `KingPlacement` / `GameOver`); state and rules
   stay in core.
 - Public core surface: `GameState` plus `apply`, `choose_promotion`, `promotion_choices`,
@@ -73,11 +74,11 @@ none (`cargo test --workspace --doc` if they are ever added).
 
 ## Known open defects
 
-`CODE_REVIEW.md` is the verified backlog. Its P0 (#1, kings capturable / king tracking going stale)
-and the promotion-kind check (#3) are **fixed in the working tree** and covered by regression tests.
-Everything else there is still open — check the code, do not assume. Highest remaining: holding `Z`
-key-repeats undos, `apply` validates nothing, `move_count` counts king-placement entries, undoing a
-placement strands the opponent kingless.
+`CODE_REVIEW.md` is the verified backlog. #1–#6 are **fixed in the working tree** and covered by
+regression tests: king captures, key-repeat shortcuts, illegal promotion kinds, unvalidated `apply`,
+`move_count` counting placements, and undo of a king placement. Still open: the P3 performance items
+#7–#10 (redundant dama generation, history cloning in `simulate`, double legal-move generation, dead
+pin/check computation) and the polish list. Check the code, do not assume.
 
 Repo-level gaps: `cargo fmt --check` passes now; there is no `LICENSE` file despite the README's
 Apache-2.0 claim, and there is no CI.

@@ -507,15 +507,9 @@ impl eframe::App for DamaApp {
         let mut undo = false;
         let mut quit = false;
         ctx.input(|i| {
-            if i.key_pressed(egui::Key::Z) {
-                undo = true;
-            }
-            if i.key_pressed(egui::Key::R) {
-                reset = true;
-            }
-            if i.key_pressed(egui::Key::Escape) {
-                quit = true;
-            }
+            undo = pressed_once(i, egui::Key::Z);
+            reset = pressed_once(i, egui::Key::R);
+            quit = pressed_once(i, egui::Key::Escape);
         });
         if quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -544,6 +538,17 @@ impl eframe::App for DamaApp {
 
         self.draw_modals(ctx);
     }
+}
+
+/// A fresh key press this frame; key-repeats are ignored, so holding a key
+/// fires once.
+fn pressed_once(input: &egui::InputState, key: egui::Key) -> bool {
+    input.events.iter().any(|e| {
+        matches!(
+            e,
+            egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key
+        )
+    })
 }
 
 fn main() -> eframe::Result<()> {
@@ -766,5 +771,28 @@ mod tests {
             Some(Kind::Knight),
             "the jump still lands beyond the victim"
         );
+    }
+
+    #[test]
+    fn key_repeat_does_not_fire_a_shortcut_twice() {
+        let ctx = egui::Context::default();
+        let press = |repeat: bool| egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut hits = Vec::new();
+        for repeat in [false, true] {
+            let input = egui::RawInput {
+                events: vec![press(repeat)],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                hits.push(ctx.input(|i| pressed_once(i, egui::Key::Z)))
+            });
+        }
+        assert_eq!(hits, vec![true, false], "a held key must fire once");
     }
 }

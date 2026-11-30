@@ -3,19 +3,20 @@
 **Scope:** `C:\Users\USER\Documents\Cline\dama-chess-rs` (workspace: `dama-core`, `dama-ui`)  
 **Commit reviewed:** `f1ac205` (“Highlight every capture, including dama jumps and en passant”)  
 **Review date:** 2026-11-12  
-**Last updated:** 2026-11-30 — P0 (#1) and the promotion-kind check (#3) fixed in the working tree  
-**Status:** #1 and #3 fixed and covered by regression tests; the remaining items below are still an open backlog. Line-number links point at `f1ac205`; use symbol names for current code.
+**Last updated:** 2026-11-30 — #1–#6 fixed in the working tree (P0 king capture, key-repeat, illegal
+promotion kinds, `apply` validation, `move_count`, king-placement undo)  
+**Status:** #1–#6 fixed and covered by regression tests; #7–#10 and the polish list remain an open backlog. Line-number links point at `f1ac205`; use symbol names for current code.
 
 ---
 
 ## Executive summary
 
-- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **30 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
-- The P0 king-capture bug and the illegal-promotion-kind hole are fixed (see §1 and §3).
+- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **36 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
+- The P0 king-capture bug, the illegal-promotion-kind hole, key-repeat shortcuts, unvalidated `apply`, `move_count` mis-counting king placements, and the kingless-opponent undo bug are fixed (§1–§6).
 - Randomized state testing (about **25,000 plies** of apply/undo round-trips) found **no undo-restoration errors**.
 - An independent check-detection reference matched `GameState::is_in_check` over about **16,000 positions**.
 - A reachable rules/state-corruption bug existed: **kings could be captured**, and the captured king’s tracking field was never cleared. Fixed 2026-11-30.
-- There are also smaller API-enforcement, keyboard-repeat, bookkeeping, and UI issues, plus several performance cleanups.
+- Remaining work is performance cleanup (#7–#10) and polish (LICENSE, CI, selection/cursor/notation niceties).
 
 ---
 
@@ -38,11 +39,11 @@
 | Rank | Finding | Impact | Effort | Priority |
 |---|---|---|---|---|
 | 1 | Kings can be captured; king tracking goes stale | High | Medium | **P0** — fixed |
-| 2 | Holding `Z` repeatedly undoes moves (key-repeat) | Medium | Low | **P1** |
+| 2 | Holding `Z` repeatedly undoes moves (key-repeat) | Medium | Low | **P1** — fixed |
 | 3 | `dama-core` accepts illegal promotion choices | Medium | Low | **P1** — fixed |
-| 4 | `apply` does not validate move legality or pending state | Medium | Medium | **P2** |
-| 5 | `move_count` counts king-placement entries, so “Undo 2 moves” is wrong | Low–Medium | Low | **P2** |
-| 6 | Undoing a king placement strands the opponent kingless | Low–Medium | Medium | **P2** |
+| 4 | `apply` does not validate move legality or pending state | Medium | Medium | **P2** — fixed |
+| 5 | `move_count` counts king-placement entries, so “Undo 2 moves” is wrong | Low–Medium | Low | **P2** — fixed |
+| 6 | Undoing a king placement strands the opponent kingless | Low–Medium | Medium | **P2** — fixed |
 | 7 | Redundant dama one-step moves for bishops/queens/kings | Low | Low | **P3** |
 | 8 | `simulate` clones the full history for every candidate move | Low–Medium | Medium | **P3** |
 | 9 | Terminal check and UI each generate legal moves | Low–Medium | Medium | **P3** |
@@ -161,6 +162,8 @@ A king is treated as an ordinary capturable piece by the move generators. When o
 
 ## 2. Holding `Z` repeatedly undoes moves — P1
 
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
+
 ### What happens
 
 `update` uses `i.key_pressed(Key::Z)`, `Key::R`, and `Key::Escape`:
@@ -190,6 +193,14 @@ Then use `pressed_once(&i, egui::Key::Z)`, etc.
 
 - Add a UI-level (or extracted input-helper) test that a repeat event does not trigger undo.
 - Manual check: hold `Z` for two seconds; only one move should be undone.
+
+### Fix applied (2026-11-30)
+
+- `dama-ui/src/main.rs`: new `pressed_once(input, key)` helper accepts only raw
+  `egui::Event::Key { pressed: true, repeat: false, .. }`; the keyboard block drives `Z`, `R` and
+  `Escape` from it.
+- Test `key_repeat_does_not_fire_a_shortcut_twice` feeds a `RawInput` with `repeat: false` then
+  `repeat: true` and asserts `[true, false]`.
 
 ---
 
@@ -228,6 +239,8 @@ Validate `kind` against the allowed set inside `choose_promotion`, preferably re
 
 ## 4. `apply` trusts the caller completely — P2
 
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
+
 ### What happens
 
 `apply` does not verify that:
@@ -254,9 +267,19 @@ At minimum, assert in debug builds:
 - `mv.piece.color == side_to_move()`
 - the move exists in `legal_moves()` (expensive; maybe debug-only)
 
+### Fix applied (2026-11-30)
+
+Took the debug-assert option: `apply` now `debug_assert!`s no pending decision, the piece matching
+`board[from]`, the mover being the side to move, and the move being in `legal_moves()` (the last
+check is debug-only, so release builds pay nothing). Tests:
+`apply_rejects_a_move_from_the_wrong_side`, `apply_rejects_an_illegal_move`,
+`apply_rejects_a_move_while_a_decision_is_pending`.
+
 ---
 
 ## 5. `move_count` counts king-placement entries — P2
+
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
 
 ### What happens
 
@@ -285,9 +308,18 @@ Update the existing test that asserts `move_count() == 2` after one move + place
 - `move_count_ignores_king_placement`
 - `game_over_undo_button_requires_two_real_moves`
 
+### Fix applied (2026-11-30)
+
+- `move_count` counts only `LogEntry::Move` entries, so a promotion plus its king placement
+  reports `1`.
+- The test that asserted `2` became `undo_moves_rewinds_a_promotion_and_its_placement_together`.
+- New test `move_count_ignores_king_placement`.
+
 ---
 
 ## 6. Undoing a king placement strands the opponent kingless — P2
+
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
 
 ### What happens
 
@@ -321,6 +353,16 @@ If the current behaviour is kept deliberately, document it as an explicit except
 
 - `undo_after_king_placement_restores_pending_placement` or `undo_after_king_placement_undoes_promotion`
 - `first_promotion_always_leaves_opponent_with_king_or_pending_choice`
+
+### Fix applied (2026-11-30)
+
+- Took the preferred option: `undo` restoring a `KingPlacement` also pops and rewinds the
+  `LogEntry::Move` beneath it, using the new shared `rewind_move` helper. A promotion and its
+  placement are one undo unit.
+- `undo_moves` now simply calls `undo()` up to `moves` times; the same unit counting applies.
+- Test `undo_after_king_placement_undoes_the_promotion` asserts board, turn, black kinglessness,
+  promotion count and move count all return to the pre-promotion snapshot.
+- README controls now describe the one-unit behaviour.
 
 ---
 
@@ -432,11 +474,11 @@ The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. 
 # Suggested fix order (checklist)
 
 - [x] **P0:** Block King captures; validate `choose_promotion(King)` and `place_king` safety; add regression tests. — done 2026-11-30.
-- [ ] **P1:** Ignore key-repeat events for `Z`/`R`/`Esc`.
+- [x] **P1:** Ignore key-repeat events for `Z`/`R`/`Esc`. — done 2026-11-30.
 - [x] **P1:** Enforce legal promotion kinds in `dama-core`. — done 2026-11-30 (same change as P0).
-- [ ] **P2:** Add `apply` validation (or documented checked API).
-- [ ] **P2:** Make `move_count` count only real moves; fix game-over undo enablement.
-- [ ] **P2:** Fix undo of `KingPlacement` so it either undoes the promotion or re-opens the placement choice.
+- [x] **P2:** Add `apply` validation (or documented checked API). — done 2026-11-30 (debug asserts).
+- [x] **P2:** Make `move_count` count only real moves; fix game-over undo enablement. — done 2026-11-30.
+- [x] **P2:** Fix undo of `KingPlacement` so it either undoes the promotion or re-opens the placement choice. — done 2026-11-30 (undoes the promotion).
 - [ ] **P3:** Remove redundant dama one-step generation; simplify dedupe.
 - [ ] **P3:** Replace full-`GameState` simulation clones with a lightweight position.
 - [ ] **P3:** Avoid double legal-move generation between core and UI.
@@ -448,7 +490,8 @@ The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. 
 # Verification notes
 
 - Review-time: `cargo test --workspace` — **25 passed, 0 failed**.
-- Current working tree (2026-11-30): `cargo nextest run --workspace` — **30 passed, 0 skipped**;
+- Current working tree (2026-11-30): `cargo nextest run --workspace` — **36 passed, 0 skipped**
+  (28 dama-core, 8 dama-ui);
   `cargo clippy --workspace --all-targets -- -D warnings` — clean;
   `cargo fmt --all -- --check` — clean.
 - Temporary randomized test run (removed afterward):

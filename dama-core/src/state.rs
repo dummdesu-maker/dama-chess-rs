@@ -143,8 +143,12 @@ impl GameState {
         }
     }
 
+    /// Number of played moves; king-placement side effects do not count.
     pub fn move_count(&self) -> usize {
-        self.history.len()
+        self.history
+            .iter()
+            .filter(|e| matches!(e, LogEntry::Move { .. }))
+            .count()
     }
 
     /// Kinds offered for a pending promotion on `square`: the standard picks,
@@ -554,6 +558,24 @@ impl GameState {
     // ---------- apply / undo ----------
 
     pub fn apply(&mut self, mv: Move) -> Outcome {
+        debug_assert!(
+            self.pending.is_none(),
+            "apply called while a decision is pending"
+        );
+        debug_assert_eq!(
+            self.board[mv.from.0][mv.from.1],
+            Some(mv.piece),
+            "apply: the board does not hold that piece on `from`"
+        );
+        debug_assert_eq!(
+            mv.piece.color,
+            self.side_to_move(),
+            "apply called for the wrong side"
+        );
+        debug_assert!(
+            self.legal_moves().contains(&mv),
+            "apply called with an illegal move"
+        );
         let prev_en_passant = self.en_passant;
         self.apply_core(mv);
         self.history.push(LogEntry::Move {
@@ -677,11 +699,10 @@ impl GameState {
         }
     }
 
+    /// Undo one move, including any pending decision it opened. A king
+    /// placement is undone together with the promotion that created it.
     pub fn undo(&mut self) -> bool {
-        // If a decision is pending, undo the whole pending step cleanly.
-        if self.pending.take().is_some() {
-            // still need to pop the move that opened the pending state
-        }
+        self.pending = None;
         let Some(entry) = self.history.pop() else {
             return false;
         };
@@ -691,32 +712,7 @@ impl GameState {
                 promoted_to,
                 prev_en_passant,
             } => {
-                self.board[mv.to.0][mv.to.1] = None;
-                if let Some((cap, cap_sq)) = mv.captured {
-                    self.board[cap_sq.0][cap_sq.1] = Some(cap);
-                }
-                self.board[mv.from.0][mv.from.1] = Some(mv.piece);
-                if mv.piece.kind == Kind::King {
-                    match mv.piece.color {
-                        Color::White => self.white_king = Some(mv.from),
-                        Color::Black => self.black_king = Some(mv.from),
-                    }
-                }
-                if let Some(kind) = promoted_to {
-                    let log = match mv.piece.color {
-                        Color::White => &mut self.white_promotions,
-                        Color::Black => &mut self.black_promotions,
-                    };
-                    log.pop();
-                    if kind == Kind::King {
-                        match mv.piece.color {
-                            Color::White => self.white_king = None,
-                            Color::Black => self.black_king = None,
-                        }
-                    }
-                }
-                self.white_to_move = !self.white_to_move;
-                self.en_passant = prev_en_passant;
+                self.rewind_move(mv, promoted_to, prev_en_passant);
                 true
             }
             LogEntry::KingPlacement { color, square } => {
@@ -725,31 +721,31 @@ impl GameState {
                     Color::White => self.white_king = None,
                     Color::Black => self.black_king = None,
                 }
+                // The placement was pushed right after its promotion, so undo
+                // both; otherwise the opponent stays stranded kingless.
+                debug_assert!(
+                    matches!(self.history.last(), Some(LogEntry::Move { .. })),
+                    "king placement without a promotion beneath it"
+                );
+                if let Some(LogEntry::Move {
+                    mv,
+                    promoted_to,
+                    prev_en_passant,
+                }) = self.history.pop()
+                {
+                    self.rewind_move(mv, promoted_to, prev_en_passant);
+                }
                 true
             }
         }
     }
 
-    /// Undo up to `moves` full moves, transparently removing any
-    /// king-placement side effect attached to a promotion. Returns the number
-    /// of moves actually undone.
+    /// Undo up to `moves` full moves. A promotion and its king placement
+    /// count as one. Returns the number of moves actually undone.
     pub fn undo_moves(&mut self, moves: usize) -> usize {
         let mut undone = 0;
-        while undone < moves {
-            match self.history.last() {
-                Some(LogEntry::KingPlacement { .. }) => {
-                    if !self.undo() {
-                        break;
-                    }
-                }
-                Some(LogEntry::Move { .. }) => {
-                    if !self.undo() {
-                        break;
-                    }
-                    undone += 1;
-                }
-                None => break,
-            }
+        while undone < moves && self.undo() {
+            undone += 1;
         }
         undone
     }
@@ -784,6 +780,40 @@ impl GameState {
         let mut s = self.clone();
         s.apply_core(mv);
         s
+    }
+
+    fn rewind_move(
+        &mut self,
+        mv: Move,
+        promoted_to: Option<Kind>,
+        prev_en_passant: Option<Square>,
+    ) {
+        self.board[mv.to.0][mv.to.1] = None;
+        if let Some((cap, cap_sq)) = mv.captured {
+            self.board[cap_sq.0][cap_sq.1] = Some(cap);
+        }
+        self.board[mv.from.0][mv.from.1] = Some(mv.piece);
+        if mv.piece.kind == Kind::King {
+            match mv.piece.color {
+                Color::White => self.white_king = Some(mv.from),
+                Color::Black => self.black_king = Some(mv.from),
+            }
+        }
+        if let Some(kind) = promoted_to {
+            let log = match mv.piece.color {
+                Color::White => &mut self.white_promotions,
+                Color::Black => &mut self.black_promotions,
+            };
+            log.pop();
+            if kind == Kind::King {
+                match mv.piece.color {
+                    Color::White => self.white_king = None,
+                    Color::Black => self.black_king = None,
+                }
+            }
+        }
+        self.white_to_move = !self.white_to_move;
+        self.en_passant = prev_en_passant;
     }
 
     /// Would `color`'s king be in check if one stood on `square`?
@@ -1341,7 +1371,7 @@ mod tests {
     }
 
     #[test]
-    fn undo_moves_skips_king_placement_side_effect() {
+    fn undo_moves_rewinds_a_promotion_and_its_placement_together() {
         let mut gs = GameState::new();
         gs.board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
         gs.white_to_move = true;
@@ -1352,7 +1382,7 @@ mod tests {
             panic!("first promotion should request a king placement");
         };
         let _ = gs.place_king(candidates[0]);
-        assert_eq!(gs.move_count(), 2);
+        assert_eq!(gs.move_count(), 1);
 
         assert_eq!(gs.undo_moves(1), 1);
         assert_eq!(gs.move_count(), 0);
@@ -1360,5 +1390,69 @@ mod tests {
         assert_eq!(gs.side_to_move(), before.side_to_move());
         assert_eq!(gs.king_of(Color::Black), None);
         assert_eq!(gs.promotion_count(Color::White), 0);
+    }
+
+    #[test]
+    fn move_count_ignores_king_placement() {
+        let mut gs = GameState::new();
+        gs.board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
+        let m = find_move(&gs, (1, 0), (0, 0)).unwrap();
+        let Outcome::NeedsKingPlacement { candidates, .. } = gs.apply(m) else {
+            panic!("first promotion should request a king placement");
+        };
+        assert_eq!(gs.move_count(), 1, "the promotion is the only move");
+        gs.place_king(candidates[0]);
+        assert_eq!(gs.move_count(), 1, "a king placement is not a move");
+    }
+
+    #[test]
+    fn undo_after_king_placement_undoes_the_promotion() {
+        let mut gs = GameState::new();
+        gs.board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
+        let before = gs.clone();
+        let m = find_move(&gs, (1, 0), (0, 0)).unwrap();
+        let Outcome::NeedsKingPlacement { candidates, .. } = gs.apply(m) else {
+            panic!("first promotion should request a king placement");
+        };
+        gs.place_king(candidates[0]);
+        assert!(gs.king_of(Color::Black).is_some());
+
+        assert!(gs.undo());
+        assert_eq!(gs.board, before.board);
+        assert_eq!(gs.side_to_move(), before.side_to_move());
+        assert_eq!(gs.king_of(Color::Black), None, "no stranded kingless side");
+        assert_eq!(gs.promotion_count(Color::White), 0);
+        assert_eq!(gs.move_count(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "wrong side")]
+    fn apply_rejects_a_move_from_the_wrong_side() {
+        let mut gs = GameState::new();
+        let m = gs.legal_moves()[0];
+        gs.white_to_move = !gs.white_to_move;
+        gs.apply(m);
+    }
+
+    #[test]
+    #[should_panic(expected = "illegal move")]
+    fn apply_rejects_an_illegal_move() {
+        let mut gs = GameState::new();
+        let m = gs.legal_moves()[0];
+        gs.apply(Move::simple(m.from, (4, 4), m.piece));
+    }
+
+    #[test]
+    #[should_panic(expected = "decision is pending")]
+    fn apply_rejects_a_move_while_a_decision_is_pending() {
+        let mut gs = GameState::new();
+        gs.board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
+        let promotion = find_move(&gs, (1, 0), (0, 0)).unwrap();
+        assert!(matches!(
+            gs.apply(promotion),
+            Outcome::NeedsKingPlacement { .. }
+        ));
+        let next = gs.legal_moves()[0];
+        gs.apply(next);
     }
 }
