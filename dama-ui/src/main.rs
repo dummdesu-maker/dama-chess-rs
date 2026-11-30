@@ -134,12 +134,8 @@ impl DamaApp {
     }
 
     fn undo(&mut self) {
-        if matches!(
-            self.phase,
-            Phase::Promotion { .. } | Phase::KingPlacement { .. }
-        ) {
-            return;
-        }
+        // Also works while a promotion or king placement is pending: the core
+        // rewinds the move that opened the decision.
         if self.state.undo() {
             self.last_move = None;
             self.enter_playing();
@@ -203,11 +199,11 @@ impl DamaApp {
         let Phase::Playing { selected, .. } = &mut self.phase else {
             return;
         };
-        if own {
-            *selected = Some(sq);
+        *selected = if own && *selected != Some(sq) {
+            Some(sq)
         } else {
-            *selected = None;
-        }
+            None
+        };
     }
 
     /// Apply `mv` and move the UI to whatever phase the outcome requires.
@@ -249,7 +245,7 @@ impl DamaApp {
             ui.label(egui::RichText::new(format!("{side} to move")).strong());
             ui.separator();
             if let Some((from, to)) = self.last_move {
-                ui.label(format!("last: {from:?} → {to:?}"));
+                ui.label(format!("last: {}–{}", square_name(from), square_name(to)));
             }
             ui.separator();
             ui.label(
@@ -292,6 +288,7 @@ impl DamaApp {
             _ => (None, Vec::new(), Vec::new(), Vec::new()),
         };
 
+        let playing = matches!(self.phase, Phase::Playing { .. });
         let white_in_check = self.state.is_in_check(Color::White);
         let black_in_check = self.state.is_in_check(Color::Black);
 
@@ -397,8 +394,13 @@ impl DamaApp {
                 // Every square a click acts on gets the hand cursor, including
                 // the ringed victim of a dama jump or en passant (its landing
                 // square is empty, so the piece itself is the obvious target).
-                let actionable =
-                    is_king_candidate || is_capture_square || legal_targets.contains(&(r, c));
+                // Own pieces are selectable, so they get the hand too.
+                let own_piece =
+                    self.state.board[r][c].is_some_and(|p| p.color == self.state.side_to_move());
+                let actionable = is_king_candidate
+                    || is_capture_square
+                    || legal_targets.contains(&(r, c))
+                    || (playing && own_piece);
                 let resp = if actionable {
                     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
                 } else {
@@ -420,6 +422,7 @@ impl DamaApp {
         let mut action: Option<Outcome> = None;
         let mut restart = false;
         let mut undo_two = false;
+        let mut cancel = false;
 
         match &self.phase {
             Phase::Promotion { square, color } => {
@@ -431,13 +434,13 @@ impl DamaApp {
                     .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                     .show(ctx, |ui| {
                         ui.label(format!(
-                            "Promote the {} pawn on {:?}:",
+                            "Promote the {} pawn on {}:",
                             if *color == Color::White {
                                 "white"
                             } else {
                                 "black"
                             },
-                            square
+                            square_name(*square)
                         ));
                         ui.horizontal(|ui| {
                             for kind in choices {
@@ -453,6 +456,17 @@ impl DamaApp {
                                     picked = Some(kind);
                                 }
                             }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Take back move").clicked() {
+                                cancel = true;
+                            }
+                            ui.label(
+                                egui::RichText::new("Z also takes it back")
+                                    .small()
+                                    .color(egui::Color32::from_gray(140)),
+                            );
                         });
                     });
                 if let Some(kind) = picked {
@@ -491,6 +505,10 @@ impl DamaApp {
             Phase::Playing { .. } | Phase::KingPlacement { .. } => {}
         }
 
+        if cancel {
+            self.undo();
+            return;
+        }
         if restart {
             self.reset();
             return;
@@ -543,6 +561,13 @@ impl eframe::App for DamaApp {
 
         self.draw_modals(ctx);
     }
+}
+
+/// Algebraic square name, e.g. `(6, 1)` -> `"b2"`.
+fn square_name(square: Square) -> String {
+    let file = (b'a' + square.1 as u8) as char;
+    let rank = 8 - square.0;
+    format!("{file}{rank}")
 }
 
 /// A fresh key press this frame; key-repeats are ignored, so holding a key
@@ -799,5 +824,28 @@ mod tests {
             });
         }
         assert_eq!(hits, vec![true, false], "a held key must fire once");
+    }
+
+    fn selected(app: &DamaApp) -> Option<Square> {
+        match &app.phase {
+            Phase::Playing { selected, .. } => *selected,
+            _ => panic!("expected the playing phase"),
+        }
+    }
+
+    #[test]
+    fn clicking_the_selected_piece_toggles_it_off() {
+        let mut app = DamaApp::with_state(GameState::new());
+        app.handle_click((6, 1));
+        assert_eq!(selected(&app), Some((6, 1)));
+        app.handle_click((6, 1));
+        assert_eq!(selected(&app), None, "second click deselects");
+    }
+
+    #[test]
+    fn square_names_read_like_a_chess_board() {
+        assert_eq!(square_name((0, 0)), "a8");
+        assert_eq!(square_name((7, 7)), "h1");
+        assert_eq!(square_name((6, 1)), "b2");
     }
 }

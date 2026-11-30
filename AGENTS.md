@@ -31,7 +31,7 @@ Rust port of [marckoxx/Dama-Chess](https://github.com/marckoxx/Dama-Chess): ches
 | Format | `cargo fmt --all` |
 | Run the game | `cargo run --release -p dama-ui` |
 
-37 tests: 29 in `dama-core`, 8 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
+40 tests: 30 in `dama-core`, 10 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
 later builds are fast. `target/` is ignored; `Cargo.lock` is tracked on purpose (this workspace
 ships a binary).
 
@@ -54,7 +54,8 @@ none (`cargo test --workspace --doc` if they are ever added).
 - **`dama-core` is pure rules**: no I/O, no external dependencies, no egui types. The UI never
   re-implements a rule.
 - Coordinates are `(row, col)` with row 0 = Black's back rank (rank 8), col 0 = file a; White moves
-  toward row 0. The UI shows these raw tuples (e.g. `(6, 1)`), not algebraic notation.
+  toward row 0. The UI shows algebraic names (`b2`) through `square_name`; internal code uses the
+  raw tuples.
 - `Move::captured` stores the victim **and its square** — not `to` — because dama jumps and en
   passant land on an empty square, and `undo` replays history with no other state.
 - Legality = generate candidates, simulate each, drop moves leaving the mover's king in check, then
@@ -74,15 +75,17 @@ none (`cargo test --workspace --doc` if they are ever added).
 
 ## Known open defects
 
-`CODE_REVIEW.md` is the verified backlog. #1–#10 are **fixed in the working tree** and covered by
-regression tests: king captures, key-repeat shortcuts, illegal promotion kinds, unvalidated `apply`,
-`move_count` counting placements, undo of a king placement, and the P3 performance items (dama
-generation, history-free simulation, one legal-move pass per move, boolean check detection). What
-remains is the polish list (selection toggle, cursor, algebraic notation, promotion cancel path,
-draw rules, reset/quit confirmation). Check the code, do not assume.
+`CODE_REVIEW.md` is the verified backlog, and its items are closed: #1–#10 (king captures,
+key-repeat shortcuts, illegal promotion kinds, unvalidated `apply`, `move_count` counting
+placements, undo of a king placement, P3 performance) and the UX polish (selection toggle,
+pointing-hand cursor on own pieces, algebraic notation, promotion cancel path) are fixed with
+regression tests. Draw rules and reset/quit confirmation are intentionally not implemented — the
+former is a new feature, the latter the review itself called "not necessarily a bug". Check the
+code, do not assume.
 
-Repo-level gaps: `cargo fmt --check` passes now; there is no `LICENSE` file despite the README's
-Apache-2.0 claim, and there is no CI.
+Repo level: `cargo fmt --check` passes, `LICENSE` is the Apache-2.0 text the README claims, and
+`.github/workflows/ci.yml` runs fmt/clippy/nextest on `windows-latest`. The CI run has not been
+observed locally (no `gh` CLI); treat its first GitHub run as unverified.
 
 ## Commits and pushes
 

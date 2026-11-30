@@ -1103,6 +1103,26 @@ mod tests {
     }
 
     #[test]
+    fn undo_while_a_promotion_is_pending_rewinds_the_move() {
+        let mut gs = empty_state();
+        gs.board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
+        gs.white_promotions.push(((0, 7), Kind::Queen));
+        gs.white_to_move = true;
+
+        let m = find_move(&gs, (1, 0), (0, 0)).unwrap();
+        assert!(matches!(gs.apply(m), Outcome::NeedsPromotionChoice { .. }));
+
+        assert!(gs.undo());
+        assert!(gs.pending.is_none(), "the pending decision is dropped");
+        assert_eq!(gs.move_count(), 0);
+        assert_eq!(
+            gs.board[1][0].map(|p| (p.color, p.kind)),
+            Some((Color::White, Kind::Pawn))
+        );
+        assert_eq!(gs.board[0][0], None);
+    }
+
+    #[test]
     fn continue_outcome_carries_the_legal_moves() {
         let mut gs = GameState::new();
         let m = gs.legal_moves()[0];

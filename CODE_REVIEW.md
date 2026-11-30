@@ -3,20 +3,19 @@
 **Scope:** `C:\Users\USER\Documents\Cline\dama-chess-rs` (workspace: `dama-core`, `dama-ui`)  
 **Commit reviewed:** `f1ac205` (“Highlight every capture, including dama jumps and en passant”)  
 **Review date:** 2026-11-12  
-**Last updated:** 2026-11-30 — #1–#10 fixed in the working tree (P0 king capture, key-repeat, illegal
-promotion kinds, `apply` validation, `move_count`, king-placement undo, P3 performance items)  
-**Status:** #1–#10 fixed and covered by regression tests; only the polish list remains open. Line-number links point at `f1ac205`; use symbol names for current code.
+**Last updated:** 2026-11-30 — #1–#10 fixed, UX polish fixed, Apache-2.0 `LICENSE` and CI added.  
+**Status:** every actionable item is closed. Draw rules and reset/quit confirmation are intentionally out of scope (a new feature, and the review itself calls confirmation "not necessarily a bug"). Line-number links point at `f1ac205`; use symbol names for current code.
 
 ---
 
 ## Executive summary
 
-- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **37 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
+- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **40 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
 - The P0 king-capture bug, the illegal-promotion-kind hole, key-repeat shortcuts, unvalidated `apply`, `move_count` mis-counting king placements, and the kingless-opponent undo bug are fixed (§1–§6).
 - Randomized state testing (about **25,000 plies** of apply/undo round-trips) found **no undo-restoration errors**.
 - An independent check-detection reference matched `GameState::is_in_check` over about **16,000 positions**.
 - A reachable rules/state-corruption bug existed: **kings could be captured**, and the captured king’s tracking field was never cleared. Fixed 2026-11-30.
-- The P3 performance items (#7–#10) are also fixed (§7–§10). Remaining work is polish only (LICENSE, CI, selection/cursor/notation niceties).
+- The P3 performance items (#7–#10), the UX polish, `LICENSE` and CI are fixed too (§7–§10 and *Minor UX / polish*). Draw rules and reset/quit confirmation were deliberately left out.
 
 ---
 
@@ -493,14 +492,14 @@ boolean needs; `check_detection_respects_blockers` and the checkmate/dama-jump-c
 
 # Minor UX / polish
 
-- **Cannot deselect by clicking the selected piece.** Clicking it again just re-selects it ([main.rs](dama-ui/src/main.rs#L194-L205)). Toggle to `None` when the same square is clicked.
-- **Own pieces have no pointing-hand cursor.** `actionable` only covers move targets, capture victims, and king candidates ([main.rs](dama-ui/src/main.rs#L395-L401)).
-- **Raw tuple coordinates are shown to users.** “last: (6, 1) → (4, 1)” and the promotion prompt use `{:?}` tuples ([main.rs](dama-ui/src/main.rs#L247), [L428-L435)); algebraic notation (e.g. `b2–b4`) would be clearer.
-- **No cancel path for the promotion modal.** While `Phase::Promotion` is active, `Z` is ignored ([main.rs](dama-ui/src/main.rs#L131-L142)). Only choosing a piece, `R`, or quitting works.
-- **No draw rules beyond stalemate.** Threefold repetition, the 50-move rule, and insufficient material are not implemented. This may be intentional, but it should be documented.
-- **No confirmation for reset/quit.** `R` and `Esc` immediately reset/close ([main.rs](dama-ui/src/main.rs#L504-L527)). Not necessarily a bug, but combined with key-repeat it is easy to trigger accidentally.
-- **Missing `LICENSE` file.** The README says Apache-2.0, but the repository root has no license text. Add the Apache-2.0 `LICENSE` and any required NOTICE for the upstream project.
-- **Starting position asymmetry.** Black rooks are on b8/h8 while White rooks are on a1/g1. This matches the original Python project’s board, so it is likely intentional, but note it if symmetric setup was expected.
+- **Cannot deselect by clicking the selected piece.** Clicking it again just re-selects it ([main.rs](dama-ui/src/main.rs#L194-L205)). Toggle to `None` when the same square is clicked. — **fixed 2026-11-30**: `handle_click` now toggles the selection off.
+- **Own pieces have no pointing-hand cursor.** `actionable` only covers move targets, capture victims, and king candidates ([main.rs](dama-ui/src/main.rs#L395-L401)). — **fixed 2026-11-30**: own pieces get the hand while in `Phase::Playing`.
+- **Raw tuple coordinates are shown to users.** “last: (6, 1) → (4, 1)” and the promotion prompt use `{:?}` tuples ([main.rs](dama-ui/src/main.rs#L247), [L428-L435)); algebraic notation (e.g. `b2–b4`) would be clearer. — **fixed 2026-11-30**: `square_name` now renders `last: b2–b4` and the promotion prompt.
+- **No cancel path for the promotion modal.** While `Phase::Promotion` is active, `Z` is ignored ([main.rs](dama-ui/src/main.rs#L131-L142)). Only choosing a piece, `R`, or quitting works. — **fixed 2026-11-30**: the modal has a *Take back move* button and `Z` undoes the pending move (also during king placement).
+- **No draw rules beyond stalemate.** Threefold repetition, the 50-move rule, and insufficient material are not implemented. This may be intentional, but it should be documented. — intentionally not implemented: a new feature, out of scope for this review.
+- **No confirmation for reset/quit.** `R` and `Esc` immediately reset/close ([main.rs](dama-ui/src/main.rs#L504-L527)). Not necessarily a bug, but combined with key-repeat it is easy to trigger accidentally. — intentionally not implemented; key-repeat is already ignored, and a confirmation dialog would be a new lifecycle.
+- **Missing `LICENSE` file.** The README says Apache-2.0, but the repository root has no license text. Add the Apache-2.0 `LICENSE` and any required NOTICE for the upstream project. — **fixed 2026-11-30**: canonical Apache-2.0 `LICENSE` added; the upstream repository is Apache-2.0 and ships no `NOTICE`, so none is required. Both crates declare `license = "Apache-2.0"` in their `Cargo.toml`.
+- **Starting position asymmetry.** Black rooks are on b8/h8 while White rooks are on a1/g1. This matches the original Python project’s board, so it is likely intentional, but note it if symmetric setup was expected. — left as-is to stay faithful to the original.
 
 ---
 
@@ -516,15 +515,17 @@ boolean needs; `check_detection_respects_blockers` and the checkmate/dama-jump-c
 - [x] **P3:** Replace full-`GameState` simulation clones with a lightweight position. — done 2026-11-30.
 - [x] **P3:** Avoid double legal-move generation between core and UI. — done 2026-11-30.
 - [x] **P3:** Remove dead pins/checks; clean up unused helpers. — pins/checks done 2026-11-30; `Move::simple`, `Color::char`, `Kind::char` remain as third-party API affordances.
-- [ ] **Polish:** selection toggle, cursor, algebraic notation, cancel path, license, draw rules.
+- [x] **Polish:** selection toggle, cursor, algebraic notation, cancel path, license. — done 2026-11-30.
+- [x] **CI:** `.github/workflows/ci.yml` runs fmt, clippy and nextest on `windows-latest`. — added 2026-11-30; first GitHub run not observed locally (no `gh` CLI).
+- [ ] **Draw rules, reset/quit confirmation** — intentionally out of scope (new feature / not a bug).
 
 ---
 
 # Verification notes
 
 - Review-time: `cargo test --workspace` — **25 passed, 0 failed**.
-- Current working tree (2026-11-30): `cargo nextest run --workspace` — **37 passed, 0 skipped**
-  (29 dama-core, 8 dama-ui);
+- Current working tree (2026-11-30): `cargo nextest run --workspace` — **40 passed, 0 skipped**
+  (30 dama-core, 10 dama-ui);
   `cargo clippy --workspace --all-targets -- -D warnings` — clean;
   `cargo fmt --all -- --check` — clean.
 - Temporary randomized test run (removed afterward):
