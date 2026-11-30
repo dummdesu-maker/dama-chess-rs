@@ -3,20 +3,20 @@
 **Scope:** `C:\Users\USER\Documents\Cline\dama-chess-rs` (workspace: `dama-core`, `dama-ui`)  
 **Commit reviewed:** `f1ac205` (“Highlight every capture, including dama jumps and en passant”)  
 **Review date:** 2026-11-12  
-**Last updated:** 2026-11-30 — #1–#6 fixed in the working tree (P0 king capture, key-repeat, illegal
-promotion kinds, `apply` validation, `move_count`, king-placement undo)  
-**Status:** #1–#6 fixed and covered by regression tests; #7–#10 and the polish list remain an open backlog. Line-number links point at `f1ac205`; use symbol names for current code.
+**Last updated:** 2026-11-30 — #1–#10 fixed in the working tree (P0 king capture, key-repeat, illegal
+promotion kinds, `apply` validation, `move_count`, king-placement undo, P3 performance items)  
+**Status:** #1–#10 fixed and covered by regression tests; only the polish list remains open. Line-number links point at `f1ac205`; use symbol names for current code.
 
 ---
 
 ## Executive summary
 
-- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **36 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
+- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **37 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
 - The P0 king-capture bug, the illegal-promotion-kind hole, key-repeat shortcuts, unvalidated `apply`, `move_count` mis-counting king placements, and the kingless-opponent undo bug are fixed (§1–§6).
 - Randomized state testing (about **25,000 plies** of apply/undo round-trips) found **no undo-restoration errors**.
 - An independent check-detection reference matched `GameState::is_in_check` over about **16,000 positions**.
 - A reachable rules/state-corruption bug existed: **kings could be captured**, and the captured king’s tracking field was never cleared. Fixed 2026-11-30.
-- Remaining work is performance cleanup (#7–#10) and polish (LICENSE, CI, selection/cursor/notation niceties).
+- The P3 performance items (#7–#10) are also fixed (§7–§10). Remaining work is polish only (LICENSE, CI, selection/cursor/notation niceties).
 
 ---
 
@@ -44,10 +44,10 @@ promotion kinds, `apply` validation, `move_count`, king-placement undo)
 | 4 | `apply` does not validate move legality or pending state | Medium | Medium | **P2** — fixed |
 | 5 | `move_count` counts king-placement entries, so “Undo 2 moves” is wrong | Low–Medium | Low | **P2** — fixed |
 | 6 | Undoing a king placement strands the opponent kingless | Low–Medium | Medium | **P2** — fixed |
-| 7 | Redundant dama one-step moves for bishops/queens/kings | Low | Low | **P3** |
-| 8 | `simulate` clones the full history for every candidate move | Low–Medium | Medium | **P3** |
-| 9 | Terminal check and UI each generate legal moves | Low–Medium | Medium | **P3** |
-| 10 | Dead `pins`/`checks` computation and unused types | Low | Low | **P3** |
+| 7 | Redundant dama one-step moves for bishops/queens/kings | Low | Low | **P3** — fixed |
+| 8 | `simulate` clones the full history for every candidate move | Low–Medium | Medium | **P3** — fixed |
+| 9 | Terminal check and UI each generate legal moves | Low–Medium | Medium | **P3** — fixed |
+| 10 | Dead `pins`/`checks` computation and unused types | Low | Low | **P3** — fixed |
 
 ---
 
@@ -370,6 +370,8 @@ If the current behaviour is kept deliberately, document it as an explicit except
 
 ## 7. Remove redundant dama one-step moves for Bishop/Queen/King — P3
 
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
+
 `generate_piece` always calls `generate_dama`:
 
 - [`generate_piece`](dama-core/src/state.rs#L201-L215)
@@ -389,9 +391,17 @@ The dedupe is still necessary for en passant vs. a plain dama step, but it is do
 
 **Impact:** fewer candidates to simulate; simpler dedupe. Low risk.
 
+### Fix applied (2026-11-30)
+
+`generate_dama` split into `generate_dama_step` and `generate_dama_jump`. The step runs only for
+Pawn/Knight/Rook; Bishop/Queen/King rely on their own generators, which already emit the diagonal
+step. The jump runs for every kind. The dedupe stays for en passant vs. a plain pawn dama step.
+
 ---
 
 ## 8. Avoid cloning full history in `simulate` — P3
+
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
 
 Every candidate move is tested by cloning the whole `GameState`:
 
@@ -410,9 +420,17 @@ Or apply/revert on a scratch board instead of cloning the whole state.
 
 **Impact:** scales better with game length; no rule changes.
 
+### Fix applied (2026-11-30)
+
+New private `GameState::scratch()` builds a bare position — board, king pointers, side to move,
+en passant; empty history, pending decision and promotion logs. `simulate` and
+`would_be_in_check` use it, so a candidate scan copies no game history.
+
 ---
 
 ## 9. Eliminate double legal-move generation per move — P3
+
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
 
 `apply` calls `check_terminal`, which calls `legal_moves`:
 
@@ -432,9 +450,18 @@ So each move generates/simulates all legal moves twice.
 
 **Impact:** roughly halves move-generation work during play.
 
+### Fix applied (2026-11-30)
+
+Took the first option: `Outcome::Continue { legal: Vec<Move> }`. `check_terminal` generates the
+list once and hands it back; `DamaApp::handle_outcome` installs it directly into
+`Phase::Playing`, so a normal move no longer regenerates. `enter_playing` still serves reset and
+undo, where no outcome exists. Tests matching `Outcome::Continue` were updated.
+
 ---
 
 ## 10. Remove dead pin/check machinery — P3
+
+**Status: fixed (2026-11-30).** See *Fix applied* at the end of this section.
 
 `pins_and_checks_for` returns `(bool, Vec<Pin>, Vec<Check>)`:
 
@@ -448,13 +475,19 @@ Only the boolean is consumed:
 
 The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. Returning just `bool` simplifies the code and avoids unnecessary bookkeeping. If a future threat API needs pins/checks, expose them separately.
 
+### Fix applied (2026-11-30)
+
+`pins_and_checks_for` became `king_is_attacked(side) -> bool`; the `Pin`/`Check` aliases were
+deleted. A ray now stops at the first occupied square (an ally blocks regardless), which is all the
+boolean needs; `check_detection_respects_blockers` and the checkmate/dama-jump-check tests stay green.
+
 ---
 
 ## 11. Smaller performance / cleanup items
 
 - `legal_moves` dedupe is **O(n²)** ([state.rs](dama-core/src/state.rs#L174-L185)); with only ~50 moves it is not a bottleneck, but a sort/hash or removing redundant moves (item 7) makes it cheaper.
 - `draw_board` calls `is_in_check` for both colors every frame ([main.rs](dama-ui/src/main.rs#L290-L291)), even during game-over/promotion phases. Compute only on state change or only when a king exists.
-- Unused public helpers/types: `Move::simple` ([moves.rs](dama-core/src/moves.rs#L20-L22)), `Color::char`, `Kind::char` ([piece.rs](dama-core/src/piece.rs#L18-L20), [L40-L42]), `Pin`/`Check` aliases. Remove or use them.
+- Unused public helpers/types: `Move::simple` ([moves.rs](dama-core/src/moves.rs#L20-L22)), `Color::char`, `Kind::char` ([piece.rs](dama-core/src/piece.rs#L18-L20), [L40-L42)). The `Pin`/`Check` aliases were removed with §10.
 
 ---
 
@@ -479,10 +512,10 @@ The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. 
 - [x] **P2:** Add `apply` validation (or documented checked API). — done 2026-11-30 (debug asserts).
 - [x] **P2:** Make `move_count` count only real moves; fix game-over undo enablement. — done 2026-11-30.
 - [x] **P2:** Fix undo of `KingPlacement` so it either undoes the promotion or re-opens the placement choice. — done 2026-11-30 (undoes the promotion).
-- [ ] **P3:** Remove redundant dama one-step generation; simplify dedupe.
-- [ ] **P3:** Replace full-`GameState` simulation clones with a lightweight position.
-- [ ] **P3:** Avoid double legal-move generation between core and UI.
-- [ ] **P3:** Remove dead pins/checks; clean up unused helpers.
+- [x] **P3:** Remove redundant dama one-step generation; simplify dedupe. — done 2026-11-30.
+- [x] **P3:** Replace full-`GameState` simulation clones with a lightweight position. — done 2026-11-30.
+- [x] **P3:** Avoid double legal-move generation between core and UI. — done 2026-11-30.
+- [x] **P3:** Remove dead pins/checks; clean up unused helpers. — pins/checks done 2026-11-30; `Move::simple`, `Color::char`, `Kind::char` remain as third-party API affordances.
 - [ ] **Polish:** selection toggle, cursor, algebraic notation, cancel path, license, draw rules.
 
 ---
@@ -490,8 +523,8 @@ The `pins`/`checks` vectors and the public `Pin`/`Check` type aliases are dead. 
 # Verification notes
 
 - Review-time: `cargo test --workspace` — **25 passed, 0 failed**.
-- Current working tree (2026-11-30): `cargo nextest run --workspace` — **36 passed, 0 skipped**
-  (28 dama-core, 8 dama-ui);
+- Current working tree (2026-11-30): `cargo nextest run --workspace` — **37 passed, 0 skipped**
+  (29 dama-core, 8 dama-ui);
   `cargo clippy --workspace --all-targets -- -D warnings` — clean;
   `cargo fmt --all -- --check` — clean.
 - Temporary randomized test run (removed afterward):

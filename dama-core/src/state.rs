@@ -13,12 +13,12 @@ use crate::moves::{Move, Square};
 use crate::piece::{Color, Kind, Piece};
 
 pub type Board = [[Option<Piece>; 8]; 8];
-pub type Pin = (usize, usize, isize, isize);
-pub type Check = (usize, usize, isize, isize);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Continue,
+    Continue {
+        legal: Vec<Move>,
+    },
     NeedsPromotionChoice {
         square: Square,
         color: Color,
@@ -133,7 +133,7 @@ impl GameState {
 
     /// True if `color` has a tracked king and it is currently attacked.
     pub fn is_in_check(&self, color: Color) -> bool {
-        self.pins_and_checks_for(color).0
+        self.king_is_attacked(color)
     }
 
     pub fn promotion_count(&self, color: Color) -> usize {
@@ -178,11 +178,7 @@ impl GameState {
             // A king is checkmated, never captured; taking one would leave the
             // `white_king`/`black_king` pointer stale.
             .filter(|mv| mv.captured.map(|(p, _)| p.kind) != Some(Kind::King))
-            .filter(|mv| {
-                let sim = self.simulate(*mv);
-                let (in_check, _, _) = sim.pins_and_checks_for(mv.piece.color);
-                !in_check
-            })
+            .filter(|mv| !self.simulate(*mv).king_is_attacked(mv.piece.color))
             .collect();
 
         // A pawn's en-passant capture and its plain dama diagonal step can
@@ -220,12 +216,23 @@ impl GameState {
 
     fn generate_piece(&self, r: usize, c: usize, p: Piece, moves: &mut Vec<Move>) {
         // Every piece has dama (checker-style) movement — that's the mashup.
-        self.generate_dama(r, c, p, moves);
+        // The one-step dama move is skipped for Bishop/Queen/King because
+        // their own generator already emits it.
+        self.generate_dama_jump(r, c, p, moves);
         match p.kind {
-            Kind::Pawn => self.generate_pawn(r, c, p, moves),
-            Kind::Knight => self.generate_knight(r, c, p, moves),
+            Kind::Pawn => {
+                self.generate_dama_step(r, c, p, moves);
+                self.generate_pawn(r, c, p, moves);
+            }
+            Kind::Knight => {
+                self.generate_dama_step(r, c, p, moves);
+                self.generate_knight(r, c, p, moves);
+            }
             Kind::Bishop => self.generate_bishop(r, c, p, moves),
-            Kind::Rook => self.generate_rook(r, c, p, moves),
+            Kind::Rook => {
+                self.generate_dama_step(r, c, p, moves);
+                self.generate_rook(r, c, p, moves);
+            }
             Kind::Queen => {
                 self.generate_rook(r, c, p, moves);
                 self.generate_bishop(r, c, p, moves);
@@ -396,12 +403,9 @@ impl GameState {
         }
     }
 
-    /// Checker-style moves: one diagonal step forward, or a two-step
-    /// diagonal jump over an enemy piece (landing on an empty square).
-    fn generate_dama(&self, r: usize, c: usize, p: Piece, moves: &mut Vec<Move>) {
+    /// Checker-style one-step diagonal move forward.
+    fn generate_dama_step(&self, r: usize, c: usize, p: Piece, moves: &mut Vec<Move>) {
         let dir: isize = if p.color == Color::White { -1 } else { 1 };
-
-        // one diagonal step
         for dc in [-1isize, 1] {
             let nr = r as isize + dir;
             let nc = c as isize + dc;
@@ -412,6 +416,11 @@ impl GameState {
                 }
             }
         }
+    }
+
+    /// Checker-style two-step diagonal jump over an enemy piece, landing empty.
+    fn generate_dama_jump(&self, r: usize, c: usize, p: Piece, moves: &mut Vec<Move>) {
+        let dir: isize = if p.color == Color::White { -1 } else { 1 };
 
         // two-step jump capture
         for dc in [-2isize, 2] {
@@ -436,15 +445,14 @@ impl GameState {
 
     // ---------- check / pin detection ----------
 
-    fn pins_and_checks_for(&self, side: Color) -> (bool, Vec<Pin>, Vec<Check>) {
+    /// True if `side`'s tracked king is attacked. Pins need no extra
+    /// machinery: `legal_moves` filters every candidate by simulation.
+    fn king_is_attacked(&self, side: Color) -> bool {
         let Some((sr, sc)) = self.king_of(side) else {
-            return (false, Vec::new(), Vec::new());
+            return false;
         };
         let enemy = side.opposite();
-        let ally = side;
 
-        let mut pins = Vec::new();
-        let mut checks = Vec::new();
         let mut in_check = false;
 
         let directions: [(isize, isize); 8] = [
@@ -459,7 +467,6 @@ impl GameState {
         ];
 
         for (j, d) in directions.iter().enumerate() {
-            let mut possible_pin: Option<Pin> = None;
             for i in 1..=7isize {
                 let er = sr as isize + d.0 * i;
                 let ec = sc as isize + d.1 * i;
@@ -470,32 +477,17 @@ impl GameState {
 
                 match self.board[er][ec] {
                     None => {}
-                    Some(p) if p.color == ally => {
-                        if p.kind == Kind::King {
-                            // second king — treat as an empty slot; harmless.
-                        } else if possible_pin.is_none() {
-                            possible_pin = Some((er, ec, d.0, d.1));
-                        } else {
-                            break;
-                        }
-                    }
-                    Some(p) if p.color == enemy => {
+                    Some(p) => {
                         let attacks_along = (j <= 3 && p.kind == Kind::Rook)
                             || (j >= 4 && p.kind == Kind::Bishop)
                             || (i == 1 && p.kind == Kind::Pawn && pawn_attacks_along(enemy, j))
                             || p.kind == Kind::Queen
                             || (i == 1 && p.kind == Kind::King);
-                        if attacks_along {
-                            if let Some(pin) = possible_pin.take() {
-                                pins.push(pin);
-                            } else {
-                                in_check = true;
-                                checks.push((er, ec, d.0, d.1));
-                            }
+                        if p.color == enemy && attacks_along {
+                            in_check = true;
                         }
                         break;
                     }
-                    _ => unreachable!(),
                 }
             }
         }
@@ -520,7 +512,6 @@ impl GameState {
             if let Some(p) = self.board[er][ec] {
                 if p.color == enemy && p.kind == Kind::Knight {
                     in_check = true;
-                    checks.push((er, ec, dr, dc));
                 }
             }
         }
@@ -552,7 +543,7 @@ impl GameState {
             }
         }
 
-        (in_check, pins, checks)
+        in_check
     }
 
     // ---------- apply / undo ----------
@@ -776,8 +767,24 @@ impl GameState {
         self.white_to_move = !self.white_to_move;
     }
 
+    /// Bare position for simulation: no history, pending decision or
+    /// promotion log, so a legal-move scan does not copy them per candidate.
+    fn scratch(&self) -> GameState {
+        GameState {
+            board: self.board,
+            white_to_move: self.white_to_move,
+            white_king: self.white_king,
+            black_king: self.black_king,
+            en_passant: self.en_passant,
+            history: Vec::new(),
+            pending: None,
+            white_promotions: Vec::new(),
+            black_promotions: Vec::new(),
+        }
+    }
+
     fn simulate(&self, mv: Move) -> GameState {
-        let mut s = self.clone();
+        let mut s = self.scratch();
         s.apply_core(mv);
         s
     }
@@ -818,7 +825,7 @@ impl GameState {
 
     /// Would `color`'s king be in check if one stood on `square`?
     fn would_be_in_check(&self, color: Color, square: Square) -> bool {
-        let mut probe = self.clone();
+        let mut probe = self.scratch();
         probe.board[square.0][square.1] = Some(Piece::new(color, Kind::King));
         match color {
             Color::White => probe.white_king = Some(square),
@@ -864,8 +871,11 @@ impl GameState {
     }
 
     fn check_terminal(&self) -> Outcome {
-        if !self.legal_moves().is_empty() {
-            return Outcome::Continue;
+        // The caller needs these moves anyway; hand them back instead of
+        // making the UI generate the same list again.
+        let legal = self.legal_moves();
+        if !legal.is_empty() {
+            return Outcome::Continue { legal };
         }
         if self.is_in_check(self.side_to_move()) {
             Outcome::Checkmate {
@@ -950,7 +960,7 @@ mod tests {
         gs.white_to_move = false;
 
         let double_push = find_move(&gs, (1, 3), (3, 3)).unwrap();
-        assert!(matches!(gs.apply(double_push), Outcome::Continue));
+        assert!(matches!(gs.apply(double_push), Outcome::Continue { .. }));
         assert_eq!(gs.en_passant, Some((2, 3)));
 
         // White can capture the passing pawn on (2, 3). That square is also a
@@ -1088,8 +1098,18 @@ mod tests {
         let outcome = gs.apply(m);
         assert!(matches!(outcome, Outcome::NeedsPromotionChoice { .. }));
         let outcome = gs.choose_promotion(Kind::Rook);
-        assert_eq!(outcome, Outcome::Continue);
+        assert!(matches!(outcome, Outcome::Continue { .. }));
         assert_eq!(gs.board[0][0].map(|p| p.kind), Some(Kind::Rook));
+    }
+
+    #[test]
+    fn continue_outcome_carries_the_legal_moves() {
+        let mut gs = GameState::new();
+        let m = gs.legal_moves()[0];
+        let Outcome::Continue { legal } = gs.apply(m) else {
+            panic!("expected Continue");
+        };
+        assert_eq!(legal, gs.legal_moves());
     }
 
     #[test]

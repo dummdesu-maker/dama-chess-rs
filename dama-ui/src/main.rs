@@ -82,7 +82,12 @@ impl DamaApp {
 
     fn handle_outcome(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Continue => self.enter_playing(),
+            Outcome::Continue { legal } => {
+                self.phase = Phase::Playing {
+                    selected: None,
+                    legal,
+                };
+            }
             Outcome::NeedsPromotionChoice { square, color } => {
                 self.phase = Phase::Promotion { square, color };
             }
