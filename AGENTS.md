@@ -47,7 +47,7 @@ none (`cargo test --workspace --doc` if they are ever added).
 - `dama-core/src/state.rs` — `GameState`: board, turn, move generation, check, apply/undo,
   promotion and king-placement outcomes, all core tests (inline `#[cfg(test)]`).
 - `dama-ui/src/main.rs` — `DamaApp`, board painting, clicks, modals, keyboard, UI tests.
-- `CODE_REVIEW.md` — code-review findings and fix backlog (see *Known open defects*).
+- `CODE_REVIEW.md` — open code-review findings; `CODE_REVIEW_FIXED.md` — archive of fixed findings.
 
 ## Invariants
 
@@ -75,13 +75,20 @@ none (`cargo test --workspace --doc` if they are ever added).
 
 ## Known open defects
 
-`CODE_REVIEW.md` is the verified backlog, and its items are closed: #1–#10 (king captures,
-key-repeat shortcuts, illegal promotion kinds, unvalidated `apply`, `move_count` counting
-placements, undo of a king placement, P3 performance) and the UX polish (selection toggle,
-pointing-hand cursor on own pieces, algebraic notation, promotion cancel path) are fixed with
-regression tests. Draw rules and reset/quit confirmation are intentionally not implemented — the
-former is a new feature, the latter the review itself called "not necessarily a bug". Check the
-code, do not assume.
+`CODE_REVIEW.md` holds the **open** findings from the second review — all low impact: stale
+game-over status line, no take-back in the king-placement decision, a permanently kingless opponent
+when a first promotion finds no enemy pawn, public mutable fields with debug-only `apply`
+validation, coverage holes (auto-Bishop, `Stalemate`, dama-jump promotion, UI game-over controls),
+dead helpers (`Color::char`, `Kind::char`, `Move::simple`), no MSRV/pinned CI toolchain, no CI cargo
+cache, and README formatting artifacts — plus measured optimizations and a ranked feature list.
+Check the code before assuming a finding is still open.
+
+`CODE_REVIEW_FIXED.md` archives the closed backlog: #1–#10 (king captures, key-repeat shortcuts,
+illegal promotion kinds, unvalidated `apply`, `move_count` counting placements, undo of a king
+placement, P3 performance), the UX polish (selection toggle, pointing-hand cursor, algebraic
+notation, promotion cancel path), the Apache-2.0 `LICENSE` and CI. Draw rules and reset/quit
+confirmation are intentionally not implemented — the former is a new feature, the latter the
+review itself called "not necessarily a bug".
 
 Repo level: `cargo fmt --check` passes, `LICENSE` is the Apache-2.0 text the README claims, and
 `.github/workflows/ci.yml` runs fmt/clippy/nextest on `windows-latest`. Its commands pass locally
