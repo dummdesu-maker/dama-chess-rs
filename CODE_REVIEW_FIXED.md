@@ -3,7 +3,8 @@
 **Scope:** `C:\Users\USER\Documents\Cline\dama-chess-rs` (workspace: `dama-core`, `dama-ui`)  
 **Commit reviewed:** `f1ac205` (“Highlight every capture, including dama jumps and en passant”)  
 **Review date:** 2026-11-12  
-**Fixes landed:** 2026-11-30 — #1–#10, the UX polish, the Apache-2.0 `LICENSE` and CI.  
+**Fixes landed:** 2026-11-30 — #1–#10, the UX polish, the Apache-2.0 `LICENSE` and CI;
+2026-12-01 — #16–#20 and the test-structure split.  
 **Status:** every item in this document is closed; it is kept as the fixed-findings record. Open findings live in [CODE_REVIEW.md](CODE_REVIEW.md). Draw rules and reset/quit confirmation remain intentionally out of scope (a new feature, and the review itself calls confirmation "not necessarily a bug"). Line-number links point at `f1ac205`; use symbol names for current code.  
 **Archived:** 2026-12-01.
 
@@ -11,7 +12,7 @@
 
 ## Executive summary
 
-- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **40 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
+- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **46 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
 - The P0 king-capture bug, the illegal-promotion-kind hole, key-repeat shortcuts, unvalidated `apply`, `move_count` mis-counting king placements, and the kingless-opponent undo bug are fixed (§1–§6).
 - Randomized state testing (about **25,000 plies** of apply/undo round-trips) found **no undo-restoration errors**.
 - An independent check-detection reference matched `GameState::is_in_check` over about **16,000 positions**.
@@ -587,3 +588,27 @@ Black king somewhere safe
 3. Game over dialog enables “Undo 2 moves” although only one real move exists.
 4. undo_moves(2) rewinds one move and returns to the start.
 ```
+
+---
+
+## Third pass — maintainability (2026-12-01)
+
+Closes **#16–#20**.
+
+- **#16 Coverage holes** — added `third_promotion_is_an_automatic_bishop`,
+  `stalemate_is_reported_when_the_side_to_move_has_no_legal_moves`,
+  `a_pawn_can_promote_by_a_dama_jump`,
+  `first_promotion_without_an_enemy_pawn_leaves_the_opponent_kingless`,
+  `undo_works_while_a_king_placement_is_pending` and
+  `game_over_phase_still_answers_undo_and_reset`. The suite is now **46 tests** (34 core, 12 UI).
+- **#17 Dead public affordances** — removed `Color::char`, `Kind::char` and `Move::simple`; the
+  one test that used `Move::simple` builds the struct literal directly.
+- **#18 MSRV / floating CI toolchain** — both manifests declare `rust-version = "1.99"` (the local
+  stable used to verify the suite); CI pins `1.100.0` through `dtolnay/rust-toolchain@master`, so
+  a change must pass on both.
+- **#19 CI cache** — `Swatinem/rust-cache@v2` caches the registry and build artifacts.
+- **#20 README artifacts** — layout tree rebuilt, `↕▾` and stray `⚙`/`−` removed, counts updated.
+- **Structure** — core tests moved to `dama-core/src/state/tests.rs`; UI tests to
+  `dama-ui/src/tests.rs`. Both are `#[cfg(test)]` child modules, so private items stay reachable
+  via `use super::*` and the production files shrank. `#![forbid(unsafe_code)]` added to both
+  crates.

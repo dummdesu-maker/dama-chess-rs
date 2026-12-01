@@ -31,7 +31,7 @@ Rust port of [marckoxx/Dama-Chess](https://github.com/marckoxx/Dama-Chess): ches
 | Format | `cargo fmt --all` |
 | Run the game | `cargo run --release -p dama-ui` |
 
-40 tests: 30 in `dama-core`, 10 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
+46 tests: 34 in `dama-core`, 12 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
 later builds are fast. `target/` is ignored; `Cargo.lock` is tracked on purpose (this workspace
 ships a binary).
 
@@ -45,8 +45,11 @@ none (`cargo test --workspace --doc` if they are ever added).
 - `dama-core/src/piece.rs` — `Color`, `Kind`, `Piece`; the Python `"--"` sentinel is `Option<Piece>`.
 - `dama-core/src/moves.rs` — `Square = (usize, usize)` and the self-describing `Move`.
 - `dama-core/src/state.rs` — `GameState`: board, turn, move generation, check, apply/undo,
-  promotion and king-placement outcomes, all core tests (inline `#[cfg(test)]`).
-- `dama-ui/src/main.rs` — `DamaApp`, board painting, clicks, modals, keyboard, UI tests.
+  promotion and king-placement outcomes.
+- `dama-core/src/state/tests.rs` — all core tests; a child module of `state`, so private items
+  stay reachable.
+- `dama-ui/src/main.rs` — `DamaApp`, board painting, clicks, modals, keyboard.
+- `dama-ui/src/tests.rs` — all UI tests; a child module of the binary crate.
 - `CODE_REVIEW.md` — open code-review findings; `CODE_REVIEW_FIXED.md` — archive of fixed findings.
 
 ## Invariants
@@ -70,29 +73,30 @@ none (`cargo test --workspace --doc` if they are ever added).
   as one unit; `move_count` counts played moves only (placements are not moves).
 - The UI holds a `Phase` (`Playing` / `Promotion` / `KingPlacement` / `GameOver`); state and rules
   stay in core.
+- Both crates carry `#![forbid(unsafe_code)]`; `dama-core` has no dependencies.
 - Public core surface: `GameState` plus `apply`, `choose_promotion`, `promotion_choices`,
   `place_king`, `undo` and read-only accessors. Everything else may change freely.
 
 ## Known open defects
 
 `CODE_REVIEW.md` holds the **open** findings from the second review — all low impact: stale
-game-over status line, no take-back in the king-placement decision, a permanently kingless opponent
-when a first promotion finds no enemy pawn, public mutable fields with debug-only `apply`
-validation, coverage holes (auto-Bishop, `Stalemate`, dama-jump promotion, UI game-over controls),
-dead helpers (`Color::char`, `Kind::char`, `Move::simple`), no MSRV/pinned CI toolchain, no CI cargo
-cache, and README formatting artifacts — plus measured optimizations and a ranked feature list.
-Check the code before assuming a finding is still open.
+game-over status line (#12), no take-back control in the king-placement decision (#13; `Z` already
+works), a permanently kingless opponent when a first promotion finds no enemy pawn (#14), and public
+mutable fields with debug-only `apply` validation (#15). Check the code before assuming a finding
+is still open.
 
-`CODE_REVIEW_FIXED.md` archives the closed backlog: #1–#10 (king captures, key-repeat shortcuts,
-illegal promotion kinds, unvalidated `apply`, `move_count` counting placements, undo of a king
-placement, P3 performance), the UX polish (selection toggle, pointing-hand cursor, algebraic
-notation, promotion cancel path), the Apache-2.0 `LICENSE` and CI. Draw rules and reset/quit
-confirmation are intentionally not implemented — the former is a new feature, the latter the
-review itself called "not necessarily a bug".
+`CODE_REVIEW_FIXED.md` archives everything closed: the #1–#10 backlog (king captures, key-repeat
+shortcuts, illegal promotion kinds, unvalidated `apply`, `move_count` counting placements, undo of
+a king placement, P3 performance), the UX polish, the Apache-2.0 `LICENSE` and CI, plus the
+maintainability pass (#16–#20: coverage holes, dead helpers, MSRV/CI pinning, CI cache, README
+artifacts; test modules split out of the two source files; `#![forbid(unsafe_code)]`). Draw rules
+and reset/quit confirmation are intentionally not implemented.
 
 Repo level: `cargo fmt --check` passes, `LICENSE` is the Apache-2.0 text the README claims, and
-`.github/workflows/ci.yml` runs fmt/clippy/nextest on `windows-latest`. Its commands pass locally
-under Rust 1.100; GitHub's own run was not observed here (no `gh` CLI).
+`.github/workflows/ci.yml` runs fmt/clippy/nextest on `windows-latest` with Rust pinned to `1.100.0`
+and cargo caching via `Swatinem/rust-cache`. Both manifests declare `rust-version = "1.99"`, the
+local stable; CI's pinned toolchain is newer, so a change must pass on both. GitHub's own run after
+this change was not observed locally (no `gh` CLI).
 
 ## Commits and pushes
 
@@ -108,9 +112,9 @@ under Rust 1.100; GitHub's own run was not observed here (no `gh` CLI).
 ## Change rules
 
 - Fix the root cause once in the shared code; grep every caller before editing.
-- Every rules fix ships with a regression test. Core tests live inline in `state.rs`; UI tests
-  either drive `handle_click` or paint into a headless `egui::Context` and assert on emitted
-  shapes.
+- Every rules fix ships with a regression test. Core tests live in `dama-core/src/state/tests.rs`;
+  UI tests in `dama-ui/src/tests.rs`, and either drive `handle_click` or paint into a headless
+  `egui::Context` and assert on emitted shapes.
 - No new dependency if stdlib or an existing crate can do it; no new features (draw rules, engine,
   settings) unless asked.
 - Keep the UI's phase model intact: resolve a click, then mutate `GameState`, never the reverse.

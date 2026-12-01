@@ -1,15 +1,17 @@
 # Dama-Chess Rust — Code Review (open findings)
 
-**Reviewed:** HEAD `c8c8e1b` (second review, 2026-11-30).  
-**Status:** open findings only. The first review's items (#1–#10), the UX polish, `LICENSE` and CI
-are fixed and archived in [CODE_REVIEW_FIXED.md](CODE_REVIEW_FIXED.md).
+**Reviewed:** HEAD `c8c8e1b` (second review, 2026-11-30); maintainability pass 2026-12-01.  
+**Status:** open findings only. Earlier reviews and the maintainability pass are closed and archived
+in [CODE_REVIEW_FIXED.md](CODE_REVIEW_FIXED.md).
 
 ---
 
 ## Review basis — 2026-11-30 (second review)
 
 **Scope:** workspace at HEAD `c8c8e1b`; full re-read of `dama-core/src/state.rs` (1,495 lines),
-`dama-ui/src/main.rs` (851), both manifests and `README.md`.
+`dama-ui/src/main.rs` (851), both manifests and `README.md`. Both source files have since been split
+(test modules moved to `dama-core/src/state/tests.rs` and `dama-ui/src/tests.rs`); line references
+below are still valid in the production files.
 **Method:** inspection plus differential testing against an independently written rules model. No
 production file changed for the review; the temporary probes were removed afterward.
 **Result:** **no new rule or logic bug found in `dama-core`**. The findings below are low-severity UI
@@ -18,8 +20,9 @@ the feature list.
 
 ## Verification performed
 
-- `cargo nextest run --workspace` (Rust 1.100): **40 passed, 0 skipped**; clippy `-D warnings` clean;
-  `cargo fmt --all -- --check` clean.
+- `cargo nextest run --workspace`: **46 passed, 0 skipped** (34 `dama-core`, 12 `dama-ui`); clippy
+  `-D warnings` clean; `cargo fmt --all -- --check` clean. Re-run on the local stable (1.99.1) and on
+  the CI-pinned 1.100.0 toolchain.
 - **Differential test** (temporary): an independent move generator written from the README rules —
   its own attack detection (including dama-jump geometry), king-capture filter and from/to dedupe —
   compared against `GameState::legal_moves` (from, to, piece, captured, is_promotion) and
@@ -32,6 +35,13 @@ the feature list.
   position, ≈ **1.9 µs** midgame (39 moves); clone + generate + apply ≈ **3.8 µs** — roughly
   250,000 moves/s.
 
+## Maintainability pass (2026-12-01, closed)
+
+Test modules split out of `state.rs` / `main.rs`; dead `Color::char`, `Kind::char` and
+`Move::simple` removed; `#![forbid(unsafe_code)]` on both crates; `rust-version = "1.99"` declared
+while CI pins 1.100.0; cargo caching added; README artifacts fixed; the six missing regression tests
+added (#16). Details in the archive.
+
 ## Open findings (all low impact)
 
 | # | Finding | Impact | Effort |
@@ -40,11 +50,6 @@ the feature list.
 | 13 | No take-back control in the king-placement decision | Low | Low |
 | 14 | First promotion with zero enemy pawns leaves the opponent kingless forever | Low | Low–Medium |
 | 15 | `GameState` fields are public; `apply` validates with `debug_assert!` only | Low (library API) | Medium |
-| 16 | Untested branches: auto-Bishop, `Stalemate`, dama-jump promotion, kingless path, UI game-over undo/reset, placement take-back | Low | Low |
-| 17 | Dead public affordances: `Color::char`, `Kind::char`, `Move::simple` | Low | Low |
-| 18 | No MSRV / floating CI toolchain | Low–Medium | Low |
-| 19 | CI does not cache the cargo registry | Low | Low |
-| 20 | README formatting artifacts | Low | Low |
 
 12. **Game-over status line is stale.** `draw_status` (`dama-ui/src/main.rs:217`) has no `Phase::GameOver`
    arm, so behind the modal it still paints "● {side} to move / last: … / Z undo · R reset · Esc
@@ -61,19 +66,6 @@ the feature list.
    legality with `debug_assert!`, so release consumers can silently corrupt invariants. Unreachable
    from this workspace (the UI only reads); reconsider if the crate is ever published: `pub(crate)`
    fields with read-only accessors, or a checked constructor.
-16. **Coverage holes.** No tests for: 3rd/even promotion → auto-Bishop, `Outcome::Stalemate`, a pawn
-   promoting via a dama jump, the empty-candidate kingless path (#14), UI game-over undo/reset, and
-   taking back out of `KingPlacement` with `Z`.
-17. **Dead public affordances.** `Color::char` (`dama-core/src/piece.rs:18`), `Kind::char`
-   (`dama-core/src/piece.rs:37`) and `Move::simple` (`dama-core/src/moves.rs:19`) are used by tests
-   only. Harmless; remove when the public surface is slimmed.
-18. **No MSRV, floating CI toolchain.** CI uses `stable`; the 1.99 → 1.100 `needless_range_loop` break
-   already bit once. Add `rust-version` to both manifests and pin the CI toolchain (or add an MSRV
-   job).
-19. **CI does not cache.** Every run re-downloads the registry and recompiles eframe.
-   `Swatinem/rust-cache` would turn that several-minute build into seconds on unchanged deps.
-20. **README artifacts.** Stray `⚙` (line 41), `↕▾` in the control-table header (line 33), malformed
-   layout tree (lines 9–21), stray blank fence (line 11). Documentation only.
 
 ## Optimizations (measured, not worth doing yet)
 
@@ -100,4 +92,3 @@ the feature list.
    with material + mobility a reasonable first version. Medium–high effort.
 5. **Board coordinates + board flip** — low effort, helps both players at one screen.
 6. Move animation/sound — low value; skip until the above exist.
-

@@ -14,13 +14,6 @@ impl Color {
             Color::Black => Color::White,
         }
     }
-
-    pub fn char(self) -> char {
-        match self {
-            Color::White => 'w',
-            Color::Black => 'b',
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -34,17 +27,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn char(self) -> char {
-        match self {
-            Kind::Pawn => 'P',
-            Kind::Knight => 'N',
-            Kind::Bishop => 'B',
-            Kind::Rook => 'R',
-            Kind::Queen => 'Q',
-            Kind::King => 'K',
-        }
-    }
-
     /// Filled Unicode glyphs (♚♛♜♝♞♟). Colour is applied by the UI.
     pub fn unicode(self) -> &'static str {
         match self {

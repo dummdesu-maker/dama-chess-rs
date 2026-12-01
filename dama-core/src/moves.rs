@@ -14,15 +14,3 @@ pub struct Move {
     pub captured: Option<(Piece, Square)>,
     pub is_promotion: bool,
 }
-
-impl Move {
-    pub fn simple(from: Square, to: Square, piece: Piece) -> Self {
-        Self {
-            from,
-            to,
-            piece,
-            captured: None,
-            is_promotion: false,
-        }
-    }
-}

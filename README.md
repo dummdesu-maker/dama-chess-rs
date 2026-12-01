@@ -7,17 +7,18 @@ Original work © 2020-Present Marcko Pablo, Apache-2.0.
 ## Layout
 
 ```
-
 dama-chess/
 ├── Cargo.toml          # workspace
 ├── dama-core/          # pure rules — no I/O, no deps
 │   └── src/
 │       ├── piece.rs
 │       ├── moves.rs
-│       └── state.rs
+│       ├── state.rs
+│       └── state/tests.rs
 └── dama-ui/            # eframe + egui front-end
-└── src/main.rs
-
+    └── src/
+        ├── main.rs
+        └── tests.rs
 ```
 
 ## Build & run
@@ -30,15 +31,14 @@ First build pulls `eframe`/`egui` (~3 min). Subsequent builds are fast.
 
 ## Controls
 
-| Key / Action ↕▾ | Effect ↕▾ |
+| Key / Action | Effect |
 |---|---|
-| −Click a piece, then a highlighted square | Move |
+| Click a piece, then a highlighted square | Move |
 | Click a highlighted pawn | Choose the opponent's king after your first promotion |
 | Checkmate / stalemate dialog | Restart game, or undo the last 2 moves |
 | Z | Undo the last move (a promotion and its king placement undo together); also takes back the promotion while the promotion dialog is open |
 | R | New game |
 | Esc | Quit |
-⚙
 
 While a piece is selected, empty destinations get a small green dot and every
 piece that move would capture gets a green ring — including the enemy piece a
@@ -95,9 +95,9 @@ cargo nextest run --workspace
 Requires [cargo-nextest](https://nexte.st/) (`cargo install cargo-nextest --locked`); plain
 `cargo test --workspace` runs the same suite as a fallback.
 
-Thirty `dama-core` tests cover piece counts, pawn pushes, en passant from both colours (including the pinned case), check detection with blockers, dama-jump checks, checkmate detection, king absence at start, per-colour promotion bookkeeping, the interactive promotion round-trip, king-promotion tracking (registration, undo, rejection of a second king, and both branches of the first-promotion king placement), refusal to capture a king or create one in check, placing/undoing an enemy king from a highlighted pawn (never on an attacked square), two-move undo (a promotion and its king placement undo as one unit), `apply` rejecting illegal, out-of-turn and pending-decision calls, `move_count` ignoring king placements, the `Continue` outcome carrying the legal-move list, and undoing a move whose promotion choice is still pending.
+Thirty-four `dama-core` tests cover piece counts, pawn pushes, en passant from both colours (including the pinned case), check detection with blockers, dama-jump checks, checkmate detection, king absence at start, per-colour promotion bookkeeping, the interactive promotion round-trip, king-promotion tracking (registration, undo, rejection of a second king, and both branches of the first-promotion king placement), refusal to capture a king or create one in check, placing/undoing an enemy king from a highlighted pawn (never on an attacked square), two-move undo (a promotion and its king placement undo as one unit), `apply` rejecting illegal, out-of-turn and pending-decision calls, `move_count` ignoring king placements, the `Continue` outcome carrying the legal-move list, undoing a move whose promotion choice is still pending, the automatic Bishop on a third promotion, stalemate detection, a pawn promoting through a dama jump, and the documented kingless fallback when a first promotion finds no enemy pawn.
 
-Ten `dama-ui` tests cover the board highlights, click handling, algebraic square names and shortcuts. Two of them repaint the board into an offscreen `egui::Context` and inspect the emitted shapes, so the assertions are about pixels-to-be rather than about state: a dama take must paint a green ring centred on the jumped piece and a dot on the empty landing square, and a chess capture must keep its ring on the destination square. The rest drive `handle_click` end to end — en passant played through the landing square and through the ringed pawn, and a dama take played by clicking the jumped piece. One more checks that a key-repeat event does not fire a shortcut, so holding `Z` cannot rewind the game; the last checks that clicking the selected piece a second time deselects it.
+Twelve `dama-ui` tests cover the board highlights, click handling, algebraic square names and shortcuts. Two of them repaint the board into an offscreen `egui::Context` and inspect the emitted shapes, so the assertions are about pixels-to-be rather than about state: a dama take must paint a green ring centred on the jumped piece and a dot on the empty landing square, and a chess capture must keep its ring on the destination square. The rest drive `handle_click` end to end — en passant played through the landing square and through the ringed pawn, and a dama take played by clicking the jumped piece. One more checks that a key-repeat event does not fire a shortcut, so holding `Z` cannot rewind the game; the last checks that clicking the selected piece a second time deselects it. Two more cover decisions that previously had no way out: undoing while a king placement is pending, and undo/reset from the game-over phase.
 
 ## License
 

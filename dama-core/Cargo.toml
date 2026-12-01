@@ -2,5 +2,6 @@
 name = "dama-core"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.99"
 description = "Pure-Rust game rules for Dama-Chess"
 license = "Apache-2.0"
