@@ -31,7 +31,7 @@ Rust port of [marckoxx/Dama-Chess](https://github.com/marckoxx/Dama-Chess): ches
 | Format | `cargo fmt --all` |
 | Run the game | `cargo run --release -p dama-ui` |
 
-46 tests: 34 in `dama-core`, 12 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
+50 tests: 36 in `dama-core`, 14 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
 later builds are fast. `target/` is ignored; `Cargo.lock` is tracked on purpose (this workspace
 ships a binary).
 
@@ -66,31 +66,35 @@ none (`cargo test --workspace --doc` if they are ever added).
   simulation; there is no separate pin parameter.
 - Kings are never captured or created in check: `legal_moves` drops King captures,
   `promotion_choices` hides King when the square is attacked, and `place_king` rejects attacked
-  squares.
+  and unoffered squares. A first promotion with no safe enemy pawn still spawns the king on a safe
+  empty square, so no side stays kingless.
+- `GameState` fields are crate-private. `from_board(board, to_move)` is the trusted constructor for
+  positions; it tracks kings but validates nothing, so the board must already be a legal position.
 - `GameState::history` is the truth for undo. Outcomes that need input
   (`NeedsPromotionChoice`, `NeedsKingPlacement`) leave `pending` set until
   `choose_promotion` / `place_king` resolves it. `undo` treats a promotion and its king placement
-  as one unit; `move_count` counts played moves only (placements are not moves).
+  as one unit and restores a converted pawn or clears the square the new king took; `move_count`
+  counts played moves only (placements are not moves).
 - The UI holds a `Phase` (`Playing` / `Promotion` / `KingPlacement` / `GameOver`); state and rules
   stay in core.
 - Both crates carry `#![forbid(unsafe_code)]`; `dama-core` has no dependencies.
-- Public core surface: `GameState` plus `apply`, `choose_promotion`, `promotion_choices`,
-  `place_king`, `undo` and read-only accessors. Everything else may change freely.
+- Public core surface: `GameState` (`new`, `from_board`) plus `apply`, `choose_promotion`,
+  `promotion_choices`, `place_king`, `undo` and the read-only accessors (`board`, `en_passant`,
+  `side_to_move`, `king_of`, `promotion_count`, `move_count`). Everything else may change freely.
 
 ## Known open defects
 
-`CODE_REVIEW.md` holds the **open** findings from the second review — all low impact: stale
-game-over status line (#12), no take-back control in the king-placement decision (#13; `Z` already
-works), a permanently kingless opponent when a first promotion finds no enemy pawn (#14), and public
-mutable fields with debug-only `apply` validation (#15). Check the code before assuming a finding
-is still open.
+None as of 2026-12-01. The second review's four low-impact findings (#12 stale game-over status
+line, #13 take-back in the king-placement decision, #14 permanently kingless opponent, #15 public
+mutable state) are fixed; their notes and tests are in `CODE_REVIEW_FIXED.md` § *Fourth pass*.
+Check the code before trusting an old note.
 
 `CODE_REVIEW_FIXED.md` archives everything closed: the #1–#10 backlog (king captures, key-repeat
 shortcuts, illegal promotion kinds, unvalidated `apply`, `move_count` counting placements, undo of
-a king placement, P3 performance), the UX polish, the Apache-2.0 `LICENSE` and CI, plus the
+a king placement, P3 performance), the UX polish, the Apache-2.0 `LICENSE` and CI, the
 maintainability pass (#16–#20: coverage holes, dead helpers, MSRV/CI pinning, CI cache, README
-artifacts; test modules split out of the two source files; `#![forbid(unsafe_code)]`). Draw rules
-and reset/quit confirmation are intentionally not implemented.
+artifacts; test modules split out of the two source files; `#![forbid(unsafe_code)]`), and #12–#15.
+Draw rules and reset/quit confirmation are intentionally not implemented.
 
 Repo level: `cargo fmt --check` passes, `LICENSE` is the Apache-2.0 text the README claims, and
 `.github/workflows/ci.yml` runs fmt/clippy/nextest on `windows-latest` with Rust pinned to `1.100.0`

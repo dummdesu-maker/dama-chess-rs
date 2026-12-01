@@ -194,7 +194,7 @@ impl DamaApp {
             return;
         }
 
-        let own = self.state.board[sq.0][sq.1]
+        let own = self.state.board()[sq.0][sq.1]
             .map(|p| p.color == self.state.side_to_move())
             .unwrap_or(false);
 
@@ -217,28 +217,68 @@ impl DamaApp {
     }
 
     fn draw_status(&mut self, ui: &mut egui::Ui) {
+        let mut take_back = false;
         ui.horizontal(|ui| {
-            if let Phase::KingPlacement { placing_color, .. } = &self.phase {
-                let side = match placing_color {
-                    Color::White => "White",
-                    Color::Black => "Black",
-                };
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Choose a highlighted {side} pawn — it becomes {side}'s King"
-                    ))
-                    .strong(),
-                );
+            if let Phase::GameOver { message, .. } = &self.phase {
+                ui.label(egui::RichText::new("Game over").strong());
                 ui.separator();
+                ui.label(message.clone());
+                ui.separator();
+                if let Some((from, to)) = self.last_move {
+                    ui.label(format!("last: {}–{}", square_name(from), square_name(to)));
+                    ui.separator();
+                }
                 ui.label(
-                    egui::RichText::new("Click the pawn on the board")
+                    egui::RichText::new("Z undo  ·  R reset  ·  Esc quit")
                         .small()
                         .color(egui::Color32::from_gray(120)),
                 );
                 return;
             }
 
-            let (side, turn_color) = if self.state.white_to_move {
+            if let Phase::KingPlacement {
+                placing_color,
+                candidates,
+            } = &self.phase
+            {
+                let side = match placing_color {
+                    Color::White => "White",
+                    Color::Black => "Black",
+                };
+                let converts_pawn = candidates
+                    .iter()
+                    .any(|&(r, c)| self.state.board()[r][c].is_some());
+                let (title, hint) = if converts_pawn {
+                    (
+                        format!("Choose a highlighted {side} pawn — it becomes {side}'s King"),
+                        "Click the pawn on the board",
+                    )
+                } else {
+                    (
+                        format!("Choose a highlighted square for {side}'s King"),
+                        "No safe pawn is left, so the King takes an empty square",
+                    )
+                };
+                ui.label(egui::RichText::new(title).strong());
+                ui.separator();
+                ui.label(
+                    egui::RichText::new(hint)
+                        .small()
+                        .color(egui::Color32::from_gray(120)),
+                );
+                ui.separator();
+                if ui.button("Take back move").clicked() {
+                    take_back = true;
+                }
+                ui.label(
+                    egui::RichText::new("Z also takes it back")
+                        .small()
+                        .color(egui::Color32::from_gray(120)),
+                );
+                return;
+            }
+
+            let (side, turn_color) = if self.state.side_to_move() == Color::White {
                 ("White", egui::Color32::from_gray(240))
             } else {
                 ("Black", egui::Color32::from_gray(80))
@@ -256,6 +296,9 @@ impl DamaApp {
                     .color(egui::Color32::from_gray(120)),
             );
         });
+        if take_back {
+            self.undo();
+        }
     }
 
     fn draw_board(&mut self, ui: &mut egui::Ui) {
@@ -334,7 +377,7 @@ impl DamaApp {
                 // up on the jumped piece, which sits between `from` and `to`.
                 let is_capture_square = capture_targets.contains(&(r, c));
                 if is_capture_square
-                    || (legal_targets.contains(&(r, c)) && self.state.board[r][c].is_some())
+                    || (legal_targets.contains(&(r, c)) && self.state.board()[r][c].is_some())
                 {
                     ui.painter().circle_stroke(
                         rect.center(),
@@ -355,7 +398,7 @@ impl DamaApp {
                     );
                 }
 
-                if let Some(p) = self.state.board[r][c] {
+                if let Some(p) = self.state.board()[r][c] {
                     let king_in_check = p.kind == Kind::King
                         && match p.color {
                             Color::White => white_in_check,
@@ -398,7 +441,7 @@ impl DamaApp {
                 // square is empty, so the piece itself is the obvious target).
                 // Own pieces are selectable, so they get the hand too.
                 let own_piece =
-                    self.state.board[r][c].is_some_and(|p| p.color == self.state.side_to_move());
+                    self.state.board()[r][c].is_some_and(|p| p.color == self.state.side_to_move());
                 let actionable = is_king_candidate
                     || is_capture_square
                     || legal_targets.contains(&(r, c))

@@ -49,16 +49,17 @@ enum LogEntry {
     KingPlacement {
         color: Color,
         square: Square,
+        from_pawn: bool,
     },
 }
 
 #[derive(Clone, Debug)]
 pub struct GameState {
-    pub board: Board,
-    pub white_to_move: bool,
-    pub white_king: Option<Square>,
-    pub black_king: Option<Square>,
-    pub en_passant: Option<Square>,
+    pub(crate) board: Board,
+    pub(crate) white_to_move: bool,
+    pub(crate) white_king: Option<Square>,
+    pub(crate) black_king: Option<Square>,
+    pub(crate) en_passant: Option<Square>,
     history: Vec<LogEntry>,
     pending: Option<Pending>,
     white_promotions: Vec<(Square, Kind)>,
@@ -114,7 +115,46 @@ impl GameState {
         }
     }
 
+    /// Build a position directly from a board: no history, no pending
+    /// decision, `to_move` to play. The board is trusted — it must already be
+    /// a legal position (at most one king per side, no pawns on the back
+    /// ranks); this constructor validates nothing.
+    pub fn from_board(board: Board, to_move: Color) -> Self {
+        let mut state = Self {
+            board,
+            white_to_move: to_move == Color::White,
+            white_king: None,
+            black_king: None,
+            en_passant: None,
+            history: Vec::new(),
+            pending: None,
+            white_promotions: Vec::new(),
+            black_promotions: Vec::new(),
+        };
+        for (r, row) in state.board.iter().enumerate() {
+            for (c, square) in row.iter().enumerate() {
+                if let Some(p) = square {
+                    if p.kind == Kind::King {
+                        match p.color {
+                            Color::White => state.white_king = Some((r, c)),
+                            Color::Black => state.black_king = Some((r, c)),
+                        }
+                    }
+                }
+            }
+        }
+        state
+    }
+
     // ---------- read-only accessors ----------
+
+    pub fn board(&self) -> &Board {
+        &self.board
+    }
+
+    pub fn en_passant(&self) -> Option<Square> {
+        self.en_passant
+    }
 
     pub fn side_to_move(&self) -> Color {
         if self.white_to_move {
@@ -589,14 +629,11 @@ impl GameState {
                 if self.king_of(enemy).is_some() {
                     return self.check_terminal();
                 }
-                // A new king may not appear in check. If every pawn is
-                // attacked the opponent stays kingless until they promote.
-                let candidates: Vec<Square> = self
-                    .squares_with(enemy, Kind::Pawn)
-                    .into_iter()
-                    .filter(|&sq| !self.would_be_in_check(enemy, sq))
-                    .collect();
+                // A new king may not appear in check.
+                let candidates = self.king_placement_candidates(enemy);
                 if candidates.is_empty() {
+                    // Every empty square is attacked: stay kingless rather
+                    // than create a king in check.
                     return self.check_terminal();
                 }
                 self.pending = Some(Pending::KingPlacement {
@@ -662,15 +699,21 @@ impl GameState {
                     self.king_of(placing_color).is_none(),
                     "placing a second king"
                 );
-                let pawn = self.board[square.0][square.1];
-                assert_eq!(
-                    pawn.map(|p| (p.color, p.kind)),
-                    Some((placing_color, Kind::Pawn)),
+                let occupant = self.board[square.0][square.1];
+                let from_pawn =
+                    occupant.is_some_and(|p| p.color == placing_color && p.kind == Kind::Pawn);
+                assert!(
+                    occupant.is_none() || from_pawn,
                     "place_king called with invalid square"
                 );
                 assert!(
                     !self.would_be_in_check(placing_color, square),
                     "place_king would create a king in check"
+                );
+                assert!(
+                    self.king_placement_candidates(placing_color)
+                        .contains(&square),
+                    "place_king called with an unoffered square"
                 );
                 self.board[square.0][square.1] = Some(Piece::new(placing_color, Kind::King));
                 match placing_color {
@@ -680,6 +723,7 @@ impl GameState {
                 self.history.push(LogEntry::KingPlacement {
                     color: placing_color,
                     square,
+                    from_pawn,
                 });
                 self.check_terminal()
             }
@@ -706,8 +750,16 @@ impl GameState {
                 self.rewind_move(mv, promoted_to, prev_en_passant);
                 true
             }
-            LogEntry::KingPlacement { color, square } => {
-                self.board[square.0][square.1] = Some(Piece::new(color, Kind::Pawn));
+            LogEntry::KingPlacement {
+                color,
+                square,
+                from_pawn,
+            } => {
+                self.board[square.0][square.1] = if from_pawn {
+                    Some(Piece::new(color, Kind::Pawn))
+                } else {
+                    None
+                };
                 match color {
                     Color::White => self.white_king = None,
                     Color::Black => self.black_king = None,
@@ -832,6 +884,23 @@ impl GameState {
             Color::Black => probe.black_king = Some(square),
         }
         probe.is_in_check(color)
+    }
+
+    /// Safe squares the opponent's new king may appear on: their pawns while
+    /// any is safe, otherwise any empty square so no side stays kingless.
+    fn king_placement_candidates(&self, color: Color) -> Vec<Square> {
+        let pawns: Vec<Square> = self
+            .squares_with(color, Kind::Pawn)
+            .into_iter()
+            .filter(|&sq| !self.would_be_in_check(color, sq))
+            .collect();
+        if !pawns.is_empty() {
+            return pawns;
+        }
+        (0..8)
+            .flat_map(|r| (0..8).map(move |c| (r, c)))
+            .filter(|&(r, c)| self.board[r][c].is_none() && !self.would_be_in_check(color, (r, c)))
+            .collect()
     }
 
     fn complete_promotion(&mut self, square: Square, kind: Kind) {

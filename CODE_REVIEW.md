@@ -1,8 +1,9 @@
 # Dama-Chess Rust — Code Review (open findings)
 
-**Reviewed:** HEAD `c8c8e1b` (second review, 2026-11-30); maintainability pass 2026-12-01.  
-**Status:** open findings only. Earlier reviews and the maintainability pass are closed and archived
-in [CODE_REVIEW_FIXED.md](CODE_REVIEW_FIXED.md).
+**Reviewed:** HEAD `c8c8e1b` (second review, 2026-11-30); maintainability pass and findings
+#12–#15 fixed 2026-12-01.
+**Status:** no open findings. Earlier reviews and the maintainability pass are closed and archived in
+[CODE_REVIEW_FIXED.md](CODE_REVIEW_FIXED.md).
 
 ---
 
@@ -20,7 +21,7 @@ the feature list.
 
 ## Verification performed
 
-- `cargo nextest run --workspace`: **46 passed, 0 skipped** (34 `dama-core`, 12 `dama-ui`); clippy
+- `cargo nextest run --workspace`: **50 passed, 0 skipped** (36 `dama-core`, 14 `dama-ui`); clippy
   `-D warnings` clean; `cargo fmt --all -- --check` clean. Re-run on the local stable (1.99.1) and on
   the CI-pinned 1.100.0 toolchain.
 - **Differential test** (temporary): an independent move generator written from the README rules —
@@ -42,30 +43,12 @@ Test modules split out of `state.rs` / `main.rs`; dead `Color::char`, `Kind::cha
 while CI pins 1.100.0; cargo caching added; README artifacts fixed; the six missing regression tests
 added (#16). Details in the archive.
 
-## Open findings (all low impact)
+## Open findings
 
-| # | Finding | Impact | Effort |
-|---|---|---|---|
-| 12 | Game-over status bar still says "X to move" | Low | Low |
-| 13 | No take-back control in the king-placement decision | Low | Low |
-| 14 | First promotion with zero enemy pawns leaves the opponent kingless forever | Low | Low–Medium |
-| 15 | `GameState` fields are public; `apply` validates with `debug_assert!` only | Low (library API) | Medium |
-
-12. **Game-over status line is stale.** `draw_status` (`dama-ui/src/main.rs:217`) has no `Phase::GameOver`
-   arm, so behind the modal it still paints "● {side} to move / last: … / Z undo · R reset · Esc
-   quit". Add an early return with "Game over" + the last move.
-13. **No take-back in the king-placement decision.** The promotion modal has *Take back move*; the
-   `KingPlacement` hint (`dama-ui/src/main.rs:226`) says only "Choose a highlighted {side} pawn"
-   although `Z` already undoes there. Add the same button and mention `Z`.
-14. **The opponent can stay kingless permanently.** On the first promotion, if the opponent has no
-   pawn on the board, `apply` finds no placement candidate (`dama-core/src/state.rs:599`) and the
-   game continues with a side that has no king, so neither side can be checkmated afterwards. The
-   code documents this; it is rare but reachable in a long game. Options: allow placing the king on
-   any empty safe square, or drop the placement requirement when no pawn exists.
-15. **Public mutable state, debug-only validation.** `GameState` fields are `pub` and `apply` checks
-   legality with `debug_assert!`, so release consumers can silently corrupt invariants. Unreachable
-   from this workspace (the UI only reads); reconsider if the crate is ever published: `pub(crate)`
-   fields with read-only accessors, or a checked constructor.
+None as of 2026-12-01. Findings #12–#15 (stale game-over status line, no take-back in the
+king-placement decision, permanently kingless opponent, public mutable state) are fixed; fix notes and
+tests are in [CODE_REVIEW_FIXED.md](CODE_REVIEW_FIXED.md) § *Fourth pass*. Re-check the code before
+trusting an old note.
 
 ## Optimizations (measured, not worth doing yet)
 

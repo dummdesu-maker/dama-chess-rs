@@ -14,6 +14,22 @@ fn empty_state() -> GameState {
 }
 
 #[test]
+fn from_board_tracks_kings_and_starts_clean() {
+    let mut board = [[None; 8]; 8];
+    board[0][0] = Some(Piece::new(Color::Black, Kind::King));
+    board[7][7] = Some(Piece::new(Color::White, Kind::King));
+    let gs = GameState::from_board(board, Color::Black);
+
+    assert_eq!(gs.side_to_move(), Color::Black);
+    assert_eq!(gs.king_of(Color::Black), Some((0, 0)));
+    assert_eq!(gs.king_of(Color::White), Some((7, 7)));
+    assert_eq!(gs.board()[7][7].map(|p| p.kind), Some(Kind::King));
+    assert_eq!(gs.en_passant(), None);
+    assert_eq!(gs.move_count(), 0);
+    assert_eq!(gs.promotion_count(Color::White), 0);
+}
+
+#[test]
 fn initial_position_has_twelve_pieces_each() {
     let gs = GameState::new();
     let mut w = 0;
@@ -653,17 +669,41 @@ fn a_pawn_can_promote_by_a_dama_jump() {
 }
 
 #[test]
-fn first_promotion_without_an_enemy_pawn_leaves_the_opponent_kingless() {
-    // Known limitation (#14): no enemy pawn means no placement candidate, so
-    // the game continues with a side that cannot be checkmated. Pinned so a
-    // future rules change is deliberate.
+fn first_promotion_without_an_enemy_pawn_uses_an_empty_square() {
+    // #14: with no enemy pawn left, the new king still enters — on a safe
+    // empty square — so neither side can end up permanently kingless.
     let mut gs = empty_state();
     gs.board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
     gs.board[7][7] = Some(Piece::new(Color::Black, Kind::Rook));
     gs.white_to_move = true;
 
     let m = find_move(&gs, (1, 0), (0, 0)).unwrap();
-    assert!(matches!(gs.apply(m), Outcome::Continue { .. }));
-    assert_eq!(gs.king_of(Color::Black), None);
+    let Outcome::NeedsKingPlacement { candidates, .. } = gs.apply(m) else {
+        panic!("first promotion must still place the black king");
+    };
+    assert!(!candidates.is_empty(), "some empty square must be safe");
+    let square = candidates[0];
+    assert!(gs.board[square.0][square.1].is_none(), "no pawn to convert");
     assert_eq!(gs.promotion_count(Color::White), 1);
+
+    let _ = gs.place_king(square);
+    assert_eq!(gs.king_of(Color::Black), Some(square));
+
+    assert!(gs.undo());
+    assert_eq!(gs.king_of(Color::Black), None);
+    assert!(
+        gs.board[square.0][square.1].is_none(),
+        "undoing an empty-square placement leaves no pawn behind"
+    );
+}
+
+#[test]
+#[should_panic(expected = "unoffered square")]
+fn place_king_rejects_an_empty_square_when_a_pawn_is_available() {
+    let mut gs = empty_state();
+    gs.board[3][0] = Some(Piece::new(Color::Black, Kind::Pawn));
+    gs.pending = Some(Pending::KingPlacement {
+        placing_color: Color::Black,
+    });
+    gs.place_king((0, 0));
 }

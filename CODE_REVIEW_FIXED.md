@@ -4,7 +4,7 @@
 **Commit reviewed:** `f1ac205` (“Highlight every capture, including dama jumps and en passant”)  
 **Review date:** 2026-11-12  
 **Fixes landed:** 2026-11-30 — #1–#10, the UX polish, the Apache-2.0 `LICENSE` and CI;
-2026-12-01 — #16–#20 and the test-structure split.  
+2026-12-01 — #16–#20, the test-structure split, and #12–#15.  
 **Status:** every item in this document is closed; it is kept as the fixed-findings record. Open findings live in [CODE_REVIEW.md](CODE_REVIEW.md). Draw rules and reset/quit confirmation remain intentionally out of scope (a new feature, and the review itself calls confirmation "not necessarily a bug"). Line-number links point at `f1ac205`; use symbol names for current code.  
 **Archived:** 2026-12-01.
 
@@ -12,7 +12,7 @@
 
 ## Executive summary
 
-- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **46 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
+- The workspace built cleanly with all **25 tests passing** at review time; the working tree now has **50 tests passing under nextest**, with clippy clean and `cargo fmt --check` clean.
 - The P0 king-capture bug, the illegal-promotion-kind hole, key-repeat shortcuts, unvalidated `apply`, `move_count` mis-counting king placements, and the kingless-opponent undo bug are fixed (§1–§6).
 - Randomized state testing (about **25,000 plies** of apply/undo round-trips) found **no undo-restoration errors**.
 - An independent check-detection reference matched `GameState::is_in_check` over about **16,000 positions**.
@@ -612,3 +612,33 @@ Closes **#16–#20**.
   `dama-ui/src/tests.rs`. Both are `#[cfg(test)]` child modules, so private items stay reachable
   via `use super::*` and the production files shrank. `#![forbid(unsafe_code)]` added to both
   crates.
+
+---
+
+## Fourth pass — open findings #12–#15 (2026-12-01)
+
+Closes the low-impact findings from the second review.
+
+- **#12 Stale game-over status line** — `draw_status` now early-returns for `Phase::GameOver`:
+  "Game over", the outcome message, the last move and the shortcuts instead of "X to move". Test:
+  `status_bar_reports_game_over_instead_of_the_turn`.
+- **#13 No take-back in the king-placement decision** — the status bar offers *Take back move* and
+  notes that `Z` also takes it back, matching the promotion modal. The undo itself is covered by
+  `undo_works_while_a_king_placement_is_pending`; the affordance is asserted by
+  `king_placement_status_offers_take_back`.
+- **#14 Permanently kingless opponent** — when a first promotion finds no safe enemy pawn, the new
+  king enters on any safe empty square: `king_placement_candidates` falls back to empty squares,
+  `place_king` accepts them (and rejects unoffered squares), the status hint says "no safe pawn is
+  left", and `LogEntry::KingPlacement` records `from_pawn` so undo restores a converted pawn or
+  clears the empty square. Tests:
+  `first_promotion_without_an_enemy_pawn_uses_an_empty_square`,
+  `place_king_rejects_an_empty_square_when_a_pawn_is_available`.
+- **#15 Public mutable state, debug-only validation** — `GameState` fields are `pub(crate)`; the
+  public read API is `board()`, `en_passant()`, `side_to_move()`, `king_of()`,
+  `promotion_count()`, `move_count()`, and the trusted `GameState::from_board(board, to_move)`
+  constructor (documented as unvalidated). `apply` keeps `debug_assert!` validation because the
+  fields are private, so release callers cannot skip it. Test:
+  `from_board_tracks_kings_and_starts_clean`.
+
+Verification: `cargo nextest run --workspace` — **50 passed, 0 skipped** (36 `dama-core`, 14
+`dama-ui`); clippy `-D warnings` clean; `cargo fmt --all -- --check` clean.

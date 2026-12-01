@@ -6,12 +6,17 @@ use dama_core::Piece;
 /// move of the knight reaches (2,2), so the victim is only ever visible via
 /// the jump.
 fn dama_jump_state() -> GameState {
-    let mut gs = GameState::new();
-    gs.board = [[None; 8]; 8];
-    gs.white_to_move = true;
-    gs.board[3][3] = Some(Piece::new(Color::White, Kind::Knight));
-    gs.board[2][2] = Some(Piece::new(Color::Black, Kind::Rook));
-    gs
+    let mut board = [[None; 8]; 8];
+    board[3][3] = Some(Piece::new(Color::White, Kind::Knight));
+    board[2][2] = Some(Piece::new(Color::Black, Kind::Rook));
+    GameState::from_board(board, Color::White)
+}
+
+/// The same position with one square replaced.
+fn with_piece(state: &GameState, square: Square, piece: Option<Piece>) -> GameState {
+    let mut board = *state.board();
+    board[square.0][square.1] = piece;
+    GameState::from_board(board, state.side_to_move())
 }
 
 fn circle_centers(
@@ -94,9 +99,12 @@ fn dama_jump_reports_the_hopped_piece_as_the_capture() {
 
 #[test]
 fn chess_capture_still_reports_the_destination() {
-    let mut gs = dama_jump_state();
     // Knight hop (3,3) -> (1,2) onto a black pawn: victim == destination.
-    gs.board[1][2] = Some(Piece::new(Color::Black, Kind::Pawn));
+    let gs = with_piece(
+        &dama_jump_state(),
+        (1, 2),
+        Some(Piece::new(Color::Black, Kind::Pawn)),
+    );
     let legal = gs.legal_moves();
     let (targets, captures) = selection_highlights(&legal, Some((3, 3)));
 
@@ -129,10 +137,13 @@ fn board_paints_a_ring_on_the_jumped_piece_and_a_dot_on_the_landing() {
 
 #[test]
 fn board_paints_a_ring_on_a_chess_capture_destination() {
-    let mut gs = dama_jump_state();
     // A plain knight move with a victim standing on the destination:
     // (3,3) -> (1,2) captures a black pawn on (1,2).
-    gs.board[1][2] = Some(Piece::new(Color::Black, Kind::Pawn));
+    let gs = with_piece(
+        &dama_jump_state(),
+        (1, 2),
+        Some(Piece::new(Color::Black, Kind::Pawn)),
+    );
     let (shapes, origin, sq) = paint_board(gs, (3, 3));
     let destination = center(origin, sq, (1, 2));
 
@@ -156,17 +167,17 @@ fn en_passant_ready() -> DamaApp {
     click_moves(&mut app, (2, 3), (3, 3)); // black steps out
     click_moves(&mut app, (4, 1), (3, 1)); // white pawn to row 3
     click_moves(&mut app, (1, 2), (3, 2)); // black double push -> ep (2,2)
-    assert_eq!(app.state.en_passant, Some((2, 2)));
+    assert_eq!(app.state.en_passant(), Some((2, 2)));
     app
 }
 
 fn assert_en_passant_taken(app: &DamaApp) {
     assert!(
-        app.state.board[3][2].is_none(),
+        app.state.board()[3][2].is_none(),
         "the passed pawn must be removed"
     );
     assert_eq!(
-        app.state.board[2][2].map(|p| (p.color, p.kind)),
+        app.state.board()[2][2].map(|p| (p.color, p.kind)),
         Some((Color::White, Kind::Pawn)),
         "the capturer lands on the skipped square"
     );
@@ -191,9 +202,12 @@ fn en_passant_plays_by_clicking_the_captured_pawn() {
 fn dama_jump_plays_by_clicking_the_jumped_piece() {
     let mut app = DamaApp::with_state(dama_jump_state());
     click_moves(&mut app, (3, 3), (2, 2));
-    assert!(app.state.board[2][2].is_none(), "the rook must be removed");
+    assert!(
+        app.state.board()[2][2].is_none(),
+        "the rook must be removed"
+    );
     assert_eq!(
-        app.state.board[1][1].map(|p| p.kind),
+        app.state.board()[1][1].map(|p| p.kind),
         Some(Kind::Knight),
         "the jump still lands beyond the victim"
     );
@@ -247,9 +261,9 @@ fn square_names_read_like_a_chess_board() {
 
 #[test]
 fn undo_works_while_a_king_placement_is_pending() {
-    let mut app = DamaApp::with_state(GameState::new());
-    app.state.board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
-    app.state.white_to_move = true;
+    let mut board = *GameState::new().board();
+    board[1][0] = Some(Piece::new(Color::White, Kind::Pawn));
+    let mut app = DamaApp::with_state(GameState::from_board(board, Color::White));
     app.enter_playing();
 
     click_moves(&mut app, (1, 0), (0, 0));
@@ -262,7 +276,7 @@ fn undo_works_while_a_king_placement_is_pending() {
     assert!(matches!(app.phase, Phase::Playing { .. }));
     assert_eq!(app.state.move_count(), 0);
     assert_eq!(
-        app.state.board[1][0].map(|p| (p.color, p.kind)),
+        app.state.board()[1][0].map(|p| (p.color, p.kind)),
         Some((Color::White, Kind::Pawn)),
         "the promoting pawn is back"
     );
@@ -291,4 +305,53 @@ fn game_over_phase_still_answers_undo_and_reset() {
     app.reset();
     assert_eq!(app.state.move_count(), 0);
     assert!(matches!(app.phase, Phase::Playing { .. }));
+}
+
+/// Draw only the status bar and return the text it painted.
+fn status_text(app: &mut DamaApp) -> String {
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 200.0),
+        )),
+        ..Default::default()
+    };
+    let output = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| app.draw_status(ui));
+    });
+    output
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn status_bar_reports_game_over_instead_of_the_turn() {
+    let mut app = DamaApp::with_state(GameState::new());
+    app.phase = Phase::GameOver {
+        message: "White wins".into(),
+        checkmate: true,
+    };
+    let text = status_text(&mut app);
+    assert!(text.contains("Game over"), "{text}");
+    assert!(text.contains("White wins"), "{text}");
+    assert!(!text.contains("to move"), "{text}");
+}
+
+#[test]
+fn king_placement_status_offers_take_back() {
+    let mut app = DamaApp::with_state(GameState::new());
+    app.phase = Phase::KingPlacement {
+        placing_color: Color::Black,
+        candidates: vec![(1, 1)],
+    };
+    let text = status_text(&mut app);
+    assert!(text.contains("Take back move"), "{text}");
+    assert!(text.contains("Z also takes it back"), "{text}");
 }
