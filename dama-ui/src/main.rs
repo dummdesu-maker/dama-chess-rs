@@ -7,7 +7,7 @@
 
 #![forbid(unsafe_code)]
 
-use dama_core::{Color, GameState, Kind, Move, Outcome, Square};
+use dama_core::{Color, DrawReason, GameState, Kind, Move, Outcome, Square};
 use eframe::egui;
 
 // ---------- UI phase ----------
@@ -26,8 +26,8 @@ enum Phase {
         candidates: Vec<Square>,
     },
     GameOver {
+        title: &'static str,
         message: String,
-        checkmate: bool,
     },
 }
 
@@ -108,14 +108,25 @@ impl DamaApp {
                     Color::Black => "Black",
                 };
                 self.phase = Phase::GameOver {
+                    title: "Checkmate",
                     message: format!("{name} wins"),
-                    checkmate: true,
                 };
             }
             Outcome::Stalemate => {
                 self.phase = Phase::GameOver {
+                    title: "Stalemate",
                     message: "Draw — no legal moves".into(),
-                    checkmate: false,
+                };
+            }
+            Outcome::Draw { reason } => {
+                let message = match reason {
+                    DrawReason::FiftyMove => "Draw — 50-move rule",
+                    DrawReason::ThreefoldRepetition => "Draw — threefold repetition",
+                    DrawReason::InsufficientMaterial => "Draw — insufficient material",
+                };
+                self.phase = Phase::GameOver {
+                    title: "Draw",
+                    message: message.into(),
                 };
             }
         }
@@ -518,10 +529,9 @@ impl DamaApp {
                     action = Some(self.state.choose_promotion(kind));
                 }
             }
-            Phase::GameOver { message, checkmate } => {
-                let title = if *checkmate { "Checkmate" } else { "Stalemate" };
+            Phase::GameOver { title, message } => {
                 let can_undo_two = self.state.move_count() >= 2;
-                egui::Window::new(title)
+                egui::Window::new(*title)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))

@@ -13,4 +13,4 @@ pub mod state;
 
 pub use moves::{Move, Square};
 pub use piece::{Color, Kind, Piece};
-pub use state::{GameState, Outcome};
+pub use state::{DrawReason, GameState, Outcome};

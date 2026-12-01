@@ -31,7 +31,7 @@ Rust port of [marckoxx/Dama-Chess](https://github.com/marckoxx/Dama-Chess): ches
 | Format | `cargo fmt --all` |
 | Run the game | `cargo run --release -p dama-ui` |
 
-50 tests: 36 in `dama-core`, 14 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
+55 tests: 40 in `dama-core`, 15 in `dama-ui`. The first build compiles egui/eframe (~1–3 min);
 later builds are fast. `target/` is ignored; `Cargo.lock` is tracked on purpose (this workspace
 ships a binary).
 
@@ -75,6 +75,10 @@ none (`cargo test --workspace --doc` if they are ever added).
   `choose_promotion` / `place_king` resolves it. `undo` treats a promotion and its king placement
   as one unit and restores a converted pawn or clears the square the new king took; `move_count`
   counts played moves only (placements are not moves).
+- Draw detection runs after mate/stalemate: insufficient material (K vs K, one minor, or two
+  same-coloured bishops), then 100 quiet half-moves (a pawn move or capture resets the count), then
+  threefold repetition (history replayed with `undo`; king-placement entries are skipped, king
+  tracking and promotion counts are part of the position). Each returns `Outcome::Draw { reason }`.
 - The UI holds a `Phase` (`Playing` / `Promotion` / `KingPlacement` / `GameOver`); state and rules
   stay in core.
 - Both crates carry `#![forbid(unsafe_code)]`; `dama-core` has no dependencies.
@@ -94,7 +98,7 @@ shortcuts, illegal promotion kinds, unvalidated `apply`, `move_count` counting p
 a king placement, P3 performance), the UX polish, the Apache-2.0 `LICENSE` and CI, the
 maintainability pass (#16–#20: coverage holes, dead helpers, MSRV/CI pinning, CI cache, README
 artifacts; test modules split out of the two source files; `#![forbid(unsafe_code)]`), and #12–#15.
-Draw rules and reset/quit confirmation are intentionally not implemented.
+Draw rules are implemented (see Invariants); reset/quit confirmation is still not, by choice.
 
 Repo level: `cargo fmt --check` passes, `LICENSE` is the Apache-2.0 text the README claims, and
 `.github/workflows/ci.yml` runs fmt/clippy/nextest on `windows-latest` with Rust pinned to `1.100.0`

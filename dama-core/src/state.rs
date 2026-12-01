@@ -31,6 +31,20 @@ pub enum Outcome {
         winner: Color,
     },
     Stalemate,
+    Draw {
+        reason: DrawReason,
+    },
+}
+
+/// Why a game ended in a draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawReason {
+    /// 50 moves by each side without a pawn move or a capture.
+    FiftyMove,
+    /// The same position occurred three times.
+    ThreefoldRepetition,
+    /// Neither side has enough material to deliver mate.
+    InsufficientMaterial,
 }
 
 #[derive(Clone, Debug)]
@@ -933,20 +947,105 @@ impl GameState {
         out
     }
 
+    /// Half-moves since the last pawn move or capture; king placement is a
+    /// side effect of a promotion and does not count as a move.
+    fn halfmoves_since_progress(&self) -> usize {
+        let mut halfmoves = 0;
+        for entry in self.history.iter().rev() {
+            match entry {
+                LogEntry::Move { mv, .. } => {
+                    if mv.piece.kind == Kind::Pawn || mv.captured.is_some() {
+                        break;
+                    }
+                    halfmoves += 1;
+                }
+                LogEntry::KingPlacement { .. } => {}
+            }
+        }
+        halfmoves
+    }
+
+    /// Same position for repetition purposes: castling rights do not exist
+    /// here, but king tracking and promotion counts do change what follows.
+    fn same_position(&self, other: &Self) -> bool {
+        self.board == other.board
+            && self.white_to_move == other.white_to_move
+            && self.en_passant == other.en_passant
+            && self.white_king == other.white_king
+            && self.black_king == other.black_king
+            && self.white_promotions.len() == other.white_promotions.len()
+            && self.black_promotions.len() == other.black_promotions.len()
+    }
+
+    /// The current position occurred three times. Replaying history with
+    /// undo keeps this stateless; a long game pays a linear scan per move.
+    fn is_threefold_repetition(&self) -> bool {
+        let mut probe = self.clone();
+        let mut seen = 1;
+        while probe.undo() {
+            if probe.same_position(self) {
+                seen += 1;
+                if seen >= 3 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// No pawn, rook or queen, and at most one minor per side. The variant
+    /// starts kingless, so a missing king gets no verdict.
+    fn is_insufficient_material(&self) -> bool {
+        if self.white_king.is_none() || self.black_king.is_none() {
+            return false;
+        }
+        let mut knights = 0;
+        let mut bishops: Vec<(Color, Square)> = Vec::new();
+        for (r, row) in self.board.iter().enumerate() {
+            for (c, square) in row.iter().enumerate() {
+                let Some(piece) = square else { continue };
+                match piece.kind {
+                    Kind::Pawn | Kind::Rook | Kind::Queen => return false,
+                    Kind::Knight => knights += 1,
+                    Kind::Bishop => bishops.push((piece.color, (r, c))),
+                    Kind::King => {}
+                }
+            }
+        }
+        match (knights, bishops.as_slice()) {
+            (0, []) => true,            // K vs K
+            (0, [_]) | (1, []) => true, // K+B or K+N vs K
+            (0, [(a, a_sq), (b, b_sq)]) => {
+                // K+B vs K+B is dead only on same-coloured squares.
+                a != b && (a_sq.0 + a_sq.1) % 2 == (b_sq.0 + b_sq.1) % 2
+            }
+            _ => false,
+        }
+    }
+
     fn check_terminal(&self) -> Outcome {
         // The caller needs these moves anyway; hand them back instead of
         // making the UI generate the same list again.
         let legal = self.legal_moves();
-        if !legal.is_empty() {
-            return Outcome::Continue { legal };
+        if legal.is_empty() {
+            return if self.is_in_check(self.side_to_move()) {
+                Outcome::Checkmate {
+                    winner: self.side_to_move().opposite(),
+                }
+            } else {
+                Outcome::Stalemate
+            };
         }
-        if self.is_in_check(self.side_to_move()) {
-            Outcome::Checkmate {
-                winner: self.side_to_move().opposite(),
-            }
+        let reason = if self.is_insufficient_material() {
+            DrawReason::InsufficientMaterial
+        } else if self.halfmoves_since_progress() >= 100 {
+            DrawReason::FiftyMove
+        } else if self.is_threefold_repetition() {
+            DrawReason::ThreefoldRepetition
         } else {
-            Outcome::Stalemate
-        }
+            return Outcome::Continue { legal };
+        };
+        Outcome::Draw { reason }
     }
 }
 

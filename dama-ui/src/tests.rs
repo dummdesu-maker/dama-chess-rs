@@ -290,8 +290,8 @@ fn game_over_phase_still_answers_undo_and_reset() {
     assert_eq!(app.state.move_count(), 1);
 
     app.phase = Phase::GameOver {
+        title: "Stalemate",
         message: "Draw — no legal moves".into(),
-        checkmate: false,
     };
     app.undo();
     assert_eq!(app.state.move_count(), 0);
@@ -299,8 +299,8 @@ fn game_over_phase_still_answers_undo_and_reset() {
 
     click_moves(&mut app, (6, 1), (4, 1));
     app.phase = Phase::GameOver {
+        title: "Checkmate",
         message: "White wins".into(),
-        checkmate: true,
     };
     app.reset();
     assert_eq!(app.state.move_count(), 0);
@@ -335,8 +335,8 @@ fn status_text(app: &mut DamaApp) -> String {
 fn status_bar_reports_game_over_instead_of_the_turn() {
     let mut app = DamaApp::with_state(GameState::new());
     app.phase = Phase::GameOver {
+        title: "Checkmate",
         message: "White wins".into(),
-        checkmate: true,
     };
     let text = status_text(&mut app);
     assert!(text.contains("Game over"), "{text}");
@@ -354,4 +354,21 @@ fn king_placement_status_offers_take_back() {
     let text = status_text(&mut app);
     assert!(text.contains("Take back move"), "{text}");
     assert!(text.contains("Z also takes it back"), "{text}");
+}
+
+#[test]
+fn a_drawn_position_ends_in_a_draw_dialog() {
+    let mut board = [[None; 8]; 8];
+    board[0][0] = Some(Piece::new(Color::Black, Kind::King));
+    board[7][7] = Some(Piece::new(Color::White, Kind::King));
+    let mut app = DamaApp::with_state(GameState::from_board(board, Color::White));
+    click_moves(&mut app, (7, 7), (6, 7));
+
+    match &app.phase {
+        Phase::GameOver { title, message } => {
+            assert_eq!(*title, "Draw");
+            assert!(message.contains("insufficient material"), "{message}");
+        }
+        _ => panic!("expected a GameOver phase"),
+    }
 }

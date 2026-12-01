@@ -707,3 +707,141 @@ fn place_king_rejects_an_empty_square_when_a_pawn_is_available() {
     });
     gs.place_king((0, 0));
 }
+
+/// A game with kings on (0, 0) and (7, 7) and nothing else.
+fn kings_only_state(to_move: Color) -> GameState {
+    let mut board = [[None; 8]; 8];
+    board[0][0] = Some(Piece::new(Color::Black, Kind::King));
+    board[7][7] = Some(Piece::new(Color::White, Kind::King));
+    GameState::from_board(board, to_move)
+}
+
+#[test]
+fn king_versus_king_is_an_insufficient_material_draw() {
+    let mut gs = kings_only_state(Color::White);
+    let m = find_move(&gs, (7, 7), (6, 7)).unwrap();
+    assert_eq!(
+        gs.apply(m),
+        Outcome::Draw {
+            reason: DrawReason::InsufficientMaterial
+        }
+    );
+}
+
+#[test]
+fn king_and_bishop_versus_king_is_dead_but_opposite_bishops_are_not() {
+    // Same-coloured bishops: (7, 0) and (5, 2) both sit on odd-sum squares.
+    let mut board = [[None; 8]; 8];
+    board[0][0] = Some(Piece::new(Color::Black, Kind::King));
+    board[7][7] = Some(Piece::new(Color::White, Kind::King));
+    board[7][0] = Some(Piece::new(Color::White, Kind::Bishop));
+    board[5][2] = Some(Piece::new(Color::Black, Kind::Bishop));
+    let same = GameState::from_board(board, Color::White);
+    assert_eq!(
+        same.check_terminal(),
+        Outcome::Draw {
+            reason: DrawReason::InsufficientMaterial
+        }
+    );
+
+    // A white bishop alone is also dead (K+B vs K).
+    board[5][2] = None;
+    let lone_bishop = GameState::from_board(board, Color::White);
+    assert_eq!(
+        lone_bishop.check_terminal(),
+        Outcome::Draw {
+            reason: DrawReason::InsufficientMaterial
+        }
+    );
+
+    // Opposite-coloured bishops can still mate with help.
+    board[5][3] = Some(Piece::new(Color::Black, Kind::Bishop));
+    let opposite = GameState::from_board(board, Color::White);
+    assert!(matches!(
+        opposite.check_terminal(),
+        Outcome::Continue { .. }
+    ));
+}
+
+#[test]
+fn threefold_repetition_ends_the_game() {
+    let mut board = [[None; 8]; 8];
+    board[0][0] = Some(Piece::new(Color::Black, Kind::King));
+    board[0][1] = Some(Piece::new(Color::Black, Kind::Knight));
+    board[7][7] = Some(Piece::new(Color::White, Kind::King));
+    board[7][6] = Some(Piece::new(Color::White, Kind::Knight));
+    let mut gs = GameState::from_board(board, Color::Black);
+
+    let cycle = |gs: &mut GameState| {
+        for (from, to) in [((0, 1), (2, 2)), ((7, 6), (5, 5)), ((2, 2), (0, 1))] {
+            let mv = find_move(gs, from, to).unwrap();
+            assert!(matches!(gs.apply(mv), Outcome::Continue { .. }));
+        }
+        let mv = find_move(gs, (5, 5), (7, 6)).unwrap();
+        gs.apply(mv)
+    };
+
+    assert!(matches!(cycle(&mut gs), Outcome::Continue { .. }));
+    assert_eq!(
+        cycle(&mut gs),
+        Outcome::Draw {
+            reason: DrawReason::ThreefoldRepetition
+        }
+    );
+}
+
+#[test]
+fn fifty_move_rule_needs_a_hundred_quiet_halfmoves() {
+    let mut gs = kings_only_state(Color::White);
+    gs.board[7][0] = Some(Piece::new(Color::White, Kind::Knight));
+    gs.board[0][1] = Some(Piece::new(Color::Black, Kind::Knight));
+    // Fabricated history: real quiet play on a nearly empty board would
+    // repeat positions long before halfmove 100.
+    let quiet = LogEntry::Move {
+        mv: Move {
+            from: (7, 7),
+            to: (7, 6),
+            piece: Piece::new(Color::White, Kind::King),
+            captured: None,
+            is_promotion: false,
+        },
+        promoted_to: None,
+        prev_en_passant: None,
+    };
+    gs.history = vec![quiet.clone(); 100];
+    assert_eq!(gs.halfmoves_since_progress(), 100);
+    assert_eq!(
+        gs.check_terminal(),
+        Outcome::Draw {
+            reason: DrawReason::FiftyMove
+        }
+    );
+
+    gs.history.push(LogEntry::Move {
+        mv: Move {
+            from: (6, 0),
+            to: (5, 0),
+            piece: Piece::new(Color::White, Kind::Pawn),
+            captured: None,
+            is_promotion: false,
+        },
+        promoted_to: None,
+        prev_en_passant: None,
+    });
+    assert_eq!(gs.halfmoves_since_progress(), 0, "a pawn move resets it");
+
+    gs.history.push(quiet);
+    assert_eq!(gs.halfmoves_since_progress(), 1);
+    gs.history.push(LogEntry::Move {
+        mv: Move {
+            from: (5, 0),
+            to: (4, 1),
+            piece: Piece::new(Color::White, Kind::Pawn),
+            captured: Some((Piece::new(Color::Black, Kind::Knight), (4, 1))),
+            is_promotion: false,
+        },
+        promoted_to: None,
+        prev_en_passant: None,
+    });
+    assert_eq!(gs.halfmoves_since_progress(), 0, "a capture resets it");
+}

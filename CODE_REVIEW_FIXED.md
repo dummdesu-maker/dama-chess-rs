@@ -4,8 +4,8 @@
 **Commit reviewed:** `f1ac205` (“Highlight every capture, including dama jumps and en passant”)  
 **Review date:** 2026-11-12  
 **Fixes landed:** 2026-11-30 — #1–#10, the UX polish, the Apache-2.0 `LICENSE` and CI;
-2026-12-01 — #16–#20, the test-structure split, and #12–#15.  
-**Status:** every item in this document is closed; it is kept as the fixed-findings record. Open findings live in [CODE_REVIEW.md](CODE_REVIEW.md). Draw rules and reset/quit confirmation remain intentionally out of scope (a new feature, and the review itself calls confirmation "not necessarily a bug"). Line-number links point at `f1ac205`; use symbol names for current code.  
+2026-12-01 — #16–#20, the test-structure split, #12–#15, and the draw-detection feature.  
+**Status:** every item in this document is closed; it is kept as the fixed-findings record. Open findings live in [CODE_REVIEW.md](CODE_REVIEW.md). Draw rules landed as the first feature recommendation (below); reset/quit confirmation remains intentionally out of scope (the review itself calls it "not necessarily a bug"). Line-number links point at `f1ac205`; use symbol names for current code.  
 **Archived:** 2026-12-01.
 
 ---
@@ -642,3 +642,31 @@ Closes the low-impact findings from the second review.
 
 Verification: `cargo nextest run --workspace` — **50 passed, 0 skipped** (36 `dama-core`, 14
 `dama-ui`); clippy `-D warnings` clean; `cargo fmt --all -- --check` clean.
+
+---
+
+## Feature — draw detection (2026-12-01)
+
+First feature recommendation, landed: the game now ends in a draw instead of continuing forever.
+
+- **Core** — `Outcome::Draw { reason: DrawReason }` with `FiftyMove`, `ThreefoldRepetition`,
+  `InsufficientMaterial` (exported from `dama_core`). `check_terminal` keeps mate/stalemate first,
+  then checks insufficient material, then 100 quiet half-moves (a pawn move or capture resets the
+  counter; `KingPlacement` entries are skipped), then threefold repetition (the state is cloned and
+  history replayed with `undo`; the position comparison covers board, side, en passant, both king
+  pointers and both promotion counts).
+- **Insufficient material** — K vs K, K+B vs K, K+N vs K, and K+B vs K+B on same-coloured squares;
+  any pawn/rook/queen, two knights, or opposite-coloured bishops is not dead. A kingless board (the
+  variant's start) gets no verdict.
+- **UI** — `Phase::GameOver` now carries `title` and `message`; a draw opens the dialog titled
+  *Draw* with the reason ("Draw — 50-move rule", "Draw — threefold repetition", "Draw — insufficient
+  material").
+- **Tests** — `king_versus_king_is_an_insufficient_material_draw`,
+  `king_and_bishop_versus_king_is_dead_but_opposite_bishops_are_not`,
+  `threefold_repetition_ends_the_game`, `fifty_move_rule_needs_a_hundred_quiet_halfmoves` (core) and
+  `a_drawn_position_ends_in_a_draw_dialog` (UI).
+
+Verification: `cargo nextest run --workspace` — **55 passed, 0 skipped** (40 `dama-core`,
+15 `dama-ui`) on local stable 1.99.1 and `1.100.0-x86_64-pc-windows-gnu`; clippy `-D warnings`
+clean on both; `cargo fmt --all -- --check` clean on both.
+

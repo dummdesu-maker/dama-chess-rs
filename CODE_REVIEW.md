@@ -54,7 +54,7 @@ trusting an old note.
 
 | Item | Outcome |
 |---|---|
-| `legal_moves` dedupe O(n²) | **Landed.** Sort by `(from, to, captured.is_none())` then `dedup_by_key`: O(n log n), no allocation, capture-first. Same-profile A/B (release, best of 3): **1.49 → 1.25 µs** at the start position and **2.00 → 1.71 µs** midgame (41 moves), ~15 % off the hot path. The 50 tests pass; move order is now by square, and nothing depends on the old order. |
+| `legal_moves` dedupe O(n²) | **Landed.** Sort by `(from, to, captured.is_none())` then `dedup_by_key`: O(n log n), no allocation, capture-first. Same-profile A/B (release, best of 3): **1.49 → 1.25 µs** at the start position and **2.00 → 1.71 µs** midgame (41 moves), ~15 % off the hot path. The suite passes; move order is now by square, and nothing depends on the old order. |
 | `simulate` board copy | **Rejected.** `scratch()` already drops history/promotion logs; the remaining 128-byte board copy is inside the measured 1.3–1.8 µs per position. |
 | Debug double `legal_moves` | **Rejected.** Debug-only; that validation is the safety net behind `apply`'s private fields. |
 | `draw_board` `is_in_check` ×2 | **Rejected.** egui repaints on input or an explicit repaint, so caching would add invalidation plumbing for a sub-microsecond saving. |
@@ -69,8 +69,8 @@ After the pass, a release `legal_moves()` is ≈1.3 µs at the start position an
 
 ## Feature recommendations (ranked)
 
-1. **Draw detection** — 50-move rule, threefold repetition, insufficient material. Closes the
-   ruleset, core-only, medium effort; fits the existing `Outcome` with one new UI dialog branch.
+1. ~~**Draw detection**~~ — **landed 2026-12-01** (`Outcome::Draw { reason }`; see
+   [CODE_REVIEW_FIXED.md](CODE_REVIEW_FIXED.md) § *Feature — draw detection*).
 2. **Move list panel with algebraic notation** — low–medium effort; `square_name` and `history`
    already carry everything. Biggest UX win per line.
 3. **FEN/PGN import-export or a position editor** — medium effort; reproducibility, bug reports, and
