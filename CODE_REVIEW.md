@@ -16,8 +16,8 @@ below are still valid in the production files.
 **Method:** inspection plus differential testing against an independently written rules model. No
 production file changed for the review; the temporary probes were removed afterward.
 **Result:** **no new rule or logic bug found in `dama-core`**. The findings below are low-severity UI
-gaps, coverage holes, design/CI hygiene, optimizations that measurement shows are unnecessary, and
-the feature list.
+gaps, coverage holes, design/CI hygiene, optimizations with measured outcomes (below), and the
+feature list.
 
 ## Verification performed
 
@@ -34,7 +34,7 @@ the feature list.
   move count and promotion logs. **Passed.**
 - **Performance** (release build, temporary probe): `legal_moves()` ≈ **1.5 µs** at the start
   position, ≈ **1.9 µs** midgame (39 moves); clone + generate + apply ≈ **3.8 µs** — roughly
-  250,000 moves/s.
+  250,000 moves/s. The optimization pass of 2026-12-01 took ~15 % off `legal_moves` (below).
 
 ## Maintainability pass (2026-12-01, closed)
 
@@ -50,18 +50,22 @@ king-placement decision, permanently kingless opponent, public mutable state) ar
 tests are in [CODE_REVIEW_FIXED.md](CODE_REVIEW_FIXED.md) § *Fourth pass*. Re-check the code before
 trusting an old note.
 
-## Optimizations (measured, not worth doing yet)
+## Optimizations (2026-12-01 pass)
 
-- `legal_moves` dedupe is O(n²) in the move count, but the whole call is 1.9 µs at 39 moves; revisit
-  only if branching grows.
-- `simulate` copies a 128-byte board per candidate; at 1.9 µs per position a make/unmake refactor
-  buys nothing.
-- Debug builds call `legal_moves` twice per `apply` (validation + `check_terminal`); release builds
-  pay it once. Acceptable.
-- `draw_board` calls `is_in_check` twice per frame — trivial, but caching on state change removes it.
-- Release profile: `codegen-units = 1` and `strip = true` would shave binary size; eframe default
-  features could be trimmed (`default-features = false, features = ["glow", "default_fonts"]`) —
-  verify on Windows before adopting.
+| Item | Outcome |
+|---|---|
+| `legal_moves` dedupe O(n²) | **Landed.** Sort by `(from, to, captured.is_none())` then `dedup_by_key`: O(n log n), no allocation, capture-first. Same-profile A/B (release, best of 3): **1.49 → 1.25 µs** at the start position and **2.00 → 1.71 µs** midgame (41 moves), ~15 % off the hot path. The 50 tests pass; move order is now by square, and nothing depends on the old order. |
+| `simulate` board copy | **Rejected.** `scratch()` already drops history/promotion logs; the remaining 128-byte board copy is inside the measured 1.3–1.8 µs per position. |
+| Debug double `legal_moves` | **Rejected.** Debug-only; that validation is the safety net behind `apply`'s private fields. |
+| `draw_board` `is_in_check` ×2 | **Rejected.** egui repaints on input or an explicit repaint, so caching would add invalidation plumbing for a sub-microsecond saving. |
+| Release profile | **Landed.** `codegen-units = 1` + `strip = true`: `dama-chess.exe` **4,804,782 → 4,121,088 bytes (−14 %)**, tests unchanged. |
+
+`eframe` feature trim: **rejected** — on Windows `accesskit` (native accessibility) is compiled, while
+`x11`/`wayland` are target-gated and absent from the Windows graph (`cargo tree`), so
+`default-features = false` would only cost accessibility or break Linux builds.
+
+After the pass, a release `legal_moves()` is ≈1.3 µs at the start position and ≈1.8 µs midgame
+(±6 % between runs on this host).
 
 ## Feature recommendations (ranked)
 

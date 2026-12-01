@@ -227,17 +227,11 @@ impl GameState {
         // removes an enemy pawn, so it strictly dominates; keep only it.
         // This runs *after* the legality filter, so a pinned en-passant
         // capture cannot shadow a legal non-capturing step.
-        let mut unique: Vec<Move> = Vec::with_capacity(legal.len());
-        for mv in legal {
-            match unique
-                .iter_mut()
-                .find(|kept| kept.from == mv.from && kept.to == mv.to)
-            {
-                Some(kept) if kept.captured.is_none() && mv.captured.is_some() => *kept = mv,
-                Some(_) => {}
-                None => unique.push(mv),
-            }
-        }
+        // Sorting by captured.is_none() puts the capture variant first for a
+        // shared from/to, and dedup_by_key keeps the first of each run.
+        let mut unique = legal;
+        unique.sort_unstable_by_key(|mv| (mv.from, mv.to, mv.captured.is_none()));
+        unique.dedup_by_key(|mv| (mv.from, mv.to));
         unique
     }
 
